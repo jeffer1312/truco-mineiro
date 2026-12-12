@@ -392,7 +392,7 @@ button,.navlink{-webkit-tap-highlight-color:transparent;-webkit-user-select:none
   <form id="login" class="panel">
    <h2>Área do organizador</h2>
    <p>Entre para ver as duplas, conferir os pagamentos e sortear os jogos.</p>
-   <label>Código de acesso<input id="pin" type="password" inputmode="numeric" autocomplete="current-password" enterkeyhint="go" required maxlength="12" placeholder="10 dígitos"></label>
+   <label>Código de acesso<input id="pin" type="password" inputmode="numeric" autocomplete="current-password" enterkeyhint="go" required maxlength="11" placeholder="11 dígitos"></label>
    <div role="alert" id="loginError" class="error"></div>
    <button id="enter" class="primary">Entrar</button>
    <p>O acesso fica salvo neste navegador até você sair.</p>
@@ -1239,7 +1239,7 @@ function setupOnline(){
   $('login').onsubmit=event=>{
     event.preventDefault()
     const code=$('pin').value.replace(/\s/g,'')
-    if(!/^\d{10}$/.test(code)) {$('loginError').textContent='Digite os 10 números do código.';return}
+    if(!/^\d{11}$/.test(code)) {$('loginError').textContent='Digite os 11 números do código.';return}
     enter(code)
   }
   $('sync').onclick=()=>sync()
