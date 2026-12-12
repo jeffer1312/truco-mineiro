@@ -332,6 +332,7 @@ button,.navlink{-webkit-tap-highlight-color:transparent;-webkit-user-select:none
 .switcher{display:flex;padding:4px;border-radius:15px;background:#e5e6da;gap:4px;margin:0 auto 15px}
 .navlink{min-height:44px;flex:1;display:flex;align-items:center;justify-content:center;font-size:15px;font-weight:700;text-decoration:none;color:var(--muted);border-radius:12px}
 .navlink[aria-current]{background:var(--green);color:white}
+#pairs .game{padding:6px 0}#pairs .side[data-slot="4"]{grid-column:1/-1}#pairs .side[aria-pressed=true]{background:#ffdf97;border-color:#936015}#changePairs{margin-top:10px}#swapTip{min-height:56px;margin-bottom:4px}
 #gate{max-width:480px;margin:16px auto}
 #login{padding:22px}
 #login p,.hint{color:var(--muted);font-size:15px;margin:10px 0 18px}
@@ -623,7 +624,18 @@ function lastChance(teams,stage,excluded=[],exception=false,random=Math.random,c
   const opponent=pool[Math.floor(random()*pool.length)]
   return {rounds:[[[waiting.id,opponent.id]]],winners:{},lastChance:true}
 }
-if (typeof module !== 'undefined') module.exports = {lastChance,repechage,reconcileRoster,paymentSummary,redraw,startDraw,loadRoster,draw,advance,podium,commonPlayers}
+function editRepechage(teams,phase,slots,excluded,exception=false) {
+  const games=phase.rounds.flat()
+  const eligible=[...games.flat(),phase.bye]
+  if (!phase.repechage || slots.length!==5 || new Set(slots).size!==5 || slots.some(id=>!eligible.includes(id))) return {error:"invalid"}
+  if (games.some(([a,b],i)=>phase.winners[a]!=null && (a!==slots[i*2] || b!==slots[i*2+1]))) return {error:"invalid"}
+  let i=0
+  const rounds=phase.rounds.map(batch=>batch.map(()=>[slots[i++],slots[i++]]))
+  const groups=stageGroups(teams.filter(t=>eligible.includes(t.id)),excluded,exception,[])
+  if(rounds.flat().some(([a,b])=>phase.winners[a]==null && groups.some(g=>g.includes(a) && g.includes(b)))) return {error:"restricted"}
+  return reschedule(teams,{...phase,bye:slots[4]},rounds)
+}
+if (typeof module !== 'undefined') module.exports = {editRepechage,lastChance,repechage,reconcileRoster,paymentSummary,redraw,startDraw,loadRoster,draw,advance,podium,commonPlayers}
 
 function sameTeam(team,row) {
   const names=row.players.map(playerKey)
@@ -971,6 +983,66 @@ function startRepechage(exception=false) {
   state.phases.push(stage)
   refreshStage('Antes da repescagem')
 }
+function editRepechagePanel(phase) {
+  const games=phase.rounds.flat()
+  const original=[...games.flat(),phase.bye]
+  const slots=original.slice()
+  let selected=null
+  openPanel('Editar repescagem',`<p id="swapTip" role="status"></p>
+    <div id="pairs"></div><div class="actions">
+    <button class="neutral" id="cancelSwap">Cancelar</button>
+    <button class="primary" id="saveSwap">Salvar trocas</button></div>`)
+  function paint(){
+    $('saveSwap').textContent="Salvar trocas"
+    $('saveSwap').onclick=()=>apply()
+    $('swapTip').textContent=selected==null?'Toque em duas duplas para trocar as posições. Jogos com resultado ficam travados.':'Agora toque na outra dupla para trocar. Toque na mesma para desmarcar.'
+    const slot=(i,locked)=>`<button class="side" data-slot="${i}" aria-pressed="${selected===i}" ${locked?'disabled':''}>${teamHtml(teamById(slots[i]))}</button>`
+    $('pairs').innerHTML=games.map(([a],i)=>{
+      const locked=phase.winners[a]!=null
+      const number=(phase.numbers?.[a]??(i+1))+5
+      return `<div class="game"><small>Jogo ${number}${locked?' · encerrado':''}</small>${slot(i*2,locked)}<i>×</i>${slot(i*2+1,locked)}</div>`
+    }).join('')+'<div class="game"><small>Aguarda o jogo 8</small>'+slot(4,false)+'</div>'
+    $('saveSwap').disabled=selected!=null || slots.every((id,i)=>id===original[i])
+    for(const btn of $('pairs').querySelectorAll('button')){
+      btn.onclick=()=>{
+        const i=Number(btn.dataset.slot)
+        if(selected==null) selected=i
+        else {
+          const old=slots[selected]
+          slots[selected]=slots[i]
+          slots[i]=old
+          selected=null
+        }
+        paint()
+      }
+    }
+  }
+  function apply(exception=false){
+    const edited=editRepechage(state.teams,phase,slots,state.excluded,exception)
+    if(edited.error==='restricted') {
+      $('swapTip').textContent='Essa troca quebra uma regra do sorteio. Troque outras duplas ou confirme a exceção.'
+      $('saveSwap').textContent='Abrir exceção'
+      $('saveSwap').onclick=()=>pauseDraw(()=>apply(true))
+      return
+    }
+    if(edited.error) return
+    dialog.close()
+    state.phases[state.phases.length-1]=edited
+    refreshStage('Antes de editar a repescagem')
+  }
+  $('cancelSwap').onclick=()=>dialog.close()
+  paint()
+}
+function playLastSpot(stage,choice=null,exception=false) {
+  dialog.close()
+  const next=lastChance(state.teams,stage,state.excluded,exception,Math.random,choice)
+  if (next.error==='restricted' && !exception) return pauseDraw(()=>playLastSpot(stage,choice,true))
+  if (next.error) return notice('Confira os resultados da repescagem.')
+  const editing=state.phases.at(-1).lastChance
+  if(editing) state.phases.pop()
+  state.phases.push(next)
+  refreshStage(editing?'Antes de trocar a adversária':'Antes do jogo 8')
+}
 function decideLastSpot(stage) {
   const waiting=label(teamById(stage.bye))
   const choices=losers(stage)
@@ -979,16 +1051,9 @@ function decideLastSpot(stage) {
     <h3>Escolher adversária</h3>
     <div class="panel" id="chooseLast">${choices.map(id=>'<button class="row"><span class="name">'+teamHtml(teamById(id))+'</span>'+icon('arrow')+'</button>').join('')}</div>
     <button class="full" id="freePass">Classificar sem jogar</button>`)
-  function play(choice,exception=false) {
-    dialog.close()
-    const next=lastChance(state.teams,stage,state.excluded,exception,Math.random,choice)
-    if (next.error==='restricted' && !exception) return pauseDraw(()=>play(choice,true))
-    if (next.error) return notice('Confira os resultados da repescagem.')
-    state.phases.push(next)
-    refreshStage('Antes do jogo 8')
-  }
-  $('randomLast').onclick=()=>play(null)
-  Array.from($('chooseLast').children).forEach((button,i)=>button.onclick=()=>play(choices[i]))
+  $('randomLast').onclick=()=>playLastSpot(stage)
+  Array.from($('chooseLast').children).forEach((button,i)=>button.onclick=()=>playLastSpot(stage,choices[i]))
+  $('freePass').hidden=!!state.phases.at(-1).lastChance
   $('freePass').onclick=()=>confirmAction('Classificar sem jogar?',waiting+' entra nas quartas sem disputar o jogo 8.','Sortear quartas',()=>nextStage())
 }
 function nextStage(exception=false) {
@@ -1070,13 +1135,17 @@ function showResult(phase) {
   if (note) text.push(note)
   if (phase.repechage) {
     const waiting='Aguarda o jogo 8: '+label(teamById(bye))
-    html+='<div class="bye"><strong>'+esc(waiting)+'</strong><br>As vencedoras dos jogos 6 e 7 vão às quartas. Depois, defina a última vaga.</div>'
+    html+='<div class="bye"><strong>'+esc(waiting)+'</strong><br>As vencedoras dos jogos 6 e 7 vão às quartas. Uma das perdedoras será sorteada para jogar contra quem aguardou.</div>'
     text.push(waiting)
   } else if (phase.lastChance) {
     html+='<div class="bye">Quem vencer o jogo 8 completa as quartas de final.</div>'
   } else if (bye!=null) {
     text.push('Folga · '+label(teamById(bye))+' passa direto')
     html+='<div class="bye"><strong>Folga</strong> · '+esc(label(teamById(bye)))+' passa direto pra próxima fase.</div>'
+  }
+  if(phase.repechage || (phase.lastChance && !done)) {
+    const action=phase.lastChance?'Trocar adversária do jogo 8':qualified?'Escolher adversária do jogo 8':'Editar repescagem'
+    html+='<button id="changePairs" class="neutral full">'+icon('pen')+action+'</button>'
   }
   let position=0
   rounds.forEach((batch,i)=>{
@@ -1108,7 +1177,7 @@ function showResult(phase) {
   const pending=total-done
   html+='<div class="bar"><button class="neutral" id="edit">'+icon('pen')+'Editar duplas</button>'+
     '<button class="neutral" id="again" '+(pending<2?'disabled':'')+'>'+icon('shuffle')+'Refazer sorteio</button></div>'
-  if (pending) html+='<p class="help">'+(pending<2?'Só resta um jogo. Não há como trocar os adversários.':'O sorteio muda apenas os jogos sem resultado.')+'</p>'
+  if (pending && !phase.repechage && !phase.lastChance) html+='<p class="help">'+(pending<2?'Só resta um jogo. Não há como trocar os adversários.':'O sorteio muda apenas os jogos sem resultado.')+'</p>'
   if (index) html+='<h3>Fases anteriores</h3>'+phaseHistory()+'<button class="minor" id="back">Voltar uma fase</button>'
   html+='<button class="minor" id="restart">Novo campeonato</button>'
   $('results').innerHTML=html
@@ -1119,6 +1188,11 @@ function showResult(phase) {
     const previous=state.phases[Number(button.dataset.correction)]
     button.onclick=()=>chooseWinner(previous,Number(button.dataset.first),Number(button.dataset.other))
   })
+  if($('changePairs')) $('changePairs').onclick=()=>{
+    if(phase.lastChance) decideLastSpot(state.phases[index-1])
+    else if(qualified) decideLastSpot(phase)
+    else editRepechagePanel(phase)
+  }
   $('edit').onclick=editRoster
   $('again').onclick=()=>{
     const next=redraw(state)
@@ -1151,8 +1225,8 @@ function showResult(phase) {
     go.innerHTML=icon('shuffle')+'Sortear repescagem'
     go.onclick=()=>startRepechage()
   } else if (qualified && phase.repechage) {
-    go.innerHTML=icon('shuffle')+'Definir jogo 8'
-    go.onclick=()=>decideLastSpot(phase)
+    go.innerHTML=icon('shuffle')+'Sortear jogo 8'
+    go.onclick=()=>playLastSpot(phase)
   } else if (qualified && phase.lastChance) {
     go.innerHTML=icon('shuffle')+'Sortear quartas de final'
     go.onclick=()=>nextStage()
