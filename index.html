@@ -544,7 +544,7 @@ function recordWinner(state,index,game,winner) {
   else phase.winners[game]=winner
   state.phases.length=index+1
 }
-if (typeof module !== 'undefined') module.exports={commitState,recordWinner}
+if (typeof module !== 'undefined') module.exports={commitState,recordWinner,awards}
 
 function commitState(storage,key,previous,state,reason,when) {
   const {backups=[],...data}=JSON.parse(previous || '{}')
@@ -553,6 +553,16 @@ function commitState(storage,key,previous,state,reason,when) {
   if (storage.getItem(key)!==previous) throw new Error("stale")
   storage.setItem(key,next)
   return next
+}
+
+const playerFee=25
+const teamFee=2*playerFee
+const expenses=150
+function awards(n) {
+  const total=n*teamFee
+  const reimbursement=Math.min(total,expenses)
+  const balance=total-reimbursement
+  return {total,reimbursement,balance,first:balance*5/8,second:balance*3/8}
 }
 
 if (window.self !== window.top) document.body.classList.add("embedded")
@@ -743,12 +753,17 @@ function editGroup(group) {
     })))
 }
 const money=value=>value.toLocaleString("pt-BR",{style:"currency",currency:"BRL"})
-const awards=()=>({first:state.teams.length*15,second:state.teams.length*9})
 function prizes() {
   const n=state.teams.length
+  const {total,reimbursement,balance,first,second}=awards(n)
   const line=(name,value)=>`<div class="line"><span>${name}</span><strong>${money(value)}</strong></div>`
-  openPanel('Premiação',`<p>R$ 15 por jogador a cada inscrição. Quem entra em duas duplas conta duas vezes.</p>
-    ${line(n+' duplas × R$ 30',n*30)}${line('1º lugar · 50%',awards().first)}${line('2º lugar · 30%',awards().second)}${line('Sem destino definido · 20%',n*6)}`)
+  openPanel('Premiação',`<p>R$ ${playerFee} por jogador, por dupla inscrita. Quem joga em duas duplas paga duas inscrições.</p>
+    ${line(n+(n===1?' dupla':' duplas')+' × R$ '+teamFee,total)}
+    ${line('Reembolso das despesas',reimbursement)}
+    ${total<expenses?'<p>Faltam '+money(expenses-total)+' para cobrir as despesas de '+money(expenses)+'.</p>':''}
+    ${line('Saldo para prêmios',balance)}
+    ${line('1º lugar · 62,5% do saldo',first)}
+    ${line('2º lugar · 37,5% do saldo',second)}`)
 }
 function notice(message='') {
   $('notice').hidden=!message
@@ -829,7 +844,7 @@ function history() {
   }).join('')
 }
 function podiumHtml(result,text) {
-  const {first,second}=awards()
+  const {first,second}=awards(state.teams.length)
   const champion=teamById(result.champion),runnerUp=teamById(result.runnerUp)
   text.push('🏆 Campeões · '+label(champion)+' · '+money(first),'🥈 Vice · '+label(runnerUp)+' · '+money(second))
   return `<div class="podium">
@@ -960,7 +975,7 @@ async function copyResults(text,button) {
   }
 }
 $('date').innerHTML=icon('calendar')+'Sábado, 12/12'
-$('prizes').innerHTML=icon('trophy')+'R$ 30 por dupla'+icon('arrow')
+$('prizes').innerHTML=icon('trophy')+'R$ '+teamFee+' por dupla'+icon('arrow')
 $('prizes').onclick=prizes
 $('add').innerHTML=icon('plus')+'Adicionar'
 $('add').onclick=()=>editTeam()
