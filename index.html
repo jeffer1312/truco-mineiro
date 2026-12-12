@@ -240,6 +240,7 @@ h2{font:400 24px/1.25 Slab,serif;letter-spacing:-.03em;color:var(--green)}
 .name small,small{display:block;font-size:13px;color:var(--muted);font-weight:400}
 .row>.icon{width:17px;color:#788a80}
 #rules{display:flex;margin:6px auto 0;font-size:14px;color:var(--muted)}
+#online{margin:0 0 14px;padding:12px 14px 2px;background:#e6efe6;color:var(--green);font-size:15px}#online button{font-size:14px;text-decoration:underline;margin-right:22px}#online small{margin-top:3px}#duplicates{overflow-wrap:anywhere;color:#8b301f}
 .foot{padding:4px 0;color:var(--muted);font-size:13px;text-align:center}
 footer{position:sticky;bottom:0;z-index:2;background:#f6f4e9f5;backdrop-filter:blur(9px);border-top:1px solid #d9dcce;padding:12px 0 max(env(safe-area-inset-bottom),15px)}
 .embedded footer{position:static}
@@ -352,6 +353,7 @@ h2{font-size:20px}
 <main class="wrap">
  <div id="warning" role="status"></div>
  <section id="registration">
+  <div class="panel" id="online" hidden><strong id="onlineLabel">Inscrições online</strong><small id="syncNote" role="status">Consultando inscrições…</small><div><button id="sync">Atualizar</button><button id="toggle">Encerrar</button></div><div id="duplicates" hidden><span id="duplicateText" role="alert"></span> <button id="dismiss">OK</button></div></div>
   <div class="heading"><h2>Duplas<span class="count" id="count"></span></h2><button class="outline" id="add"></button></div>
   <div class="panel" id="teams"></div>
   <button id="rules"></button>
@@ -536,7 +538,25 @@ function redraw(state,random=Math.random) {
   }
   return {error:'unchanged'}
 }
-if (typeof module !== 'undefined') module.exports = {redraw,startDraw,loadRoster,draw,advance,podium,commonPlayers}
+if (typeof module !== 'undefined') module.exports = {importEntries,redraw,startDraw,loadRoster,draw,advance,podium,commonPlayers}
+
+function importEntries(state,entries) {
+  const duplicates=[]
+  let added=0
+  if(state.phases.length) return {added,duplicates}
+  for(const {id,players,title} of entries){
+    if (id<=(state.importedThrough||0)) continue
+    const names=players.map(playerKey)
+    if(state.teams.some(t=>t.players.every(p=>names.includes(playerKey(p))))) {
+      duplicates.push({id,players,title})
+    } else {
+      state.teams.push({id:Math.max(0,...state.teams.map(t=>t.id))+1,players,title})
+      added++
+    }
+    state.importedThrough=id
+  }
+  return {added,duplicates}
+}
 
 function recordWinner(state,index,game,winner) {
   const phase=state.phases[index]
@@ -581,7 +601,7 @@ const paths = {
 const icon = name => `<svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="${paths[name]}"/></svg>`
 const esc = value => String(value).replaceAll('&','&amp;').replaceAll('<','&lt;').replaceAll('>','&gt;').replaceAll('"','&quot;')
 const key = 'truco-mineiro-1212-v1'
-const rosterLink=location.hash.startsWith('#lista=') ? location.hash : ''
+const rosterLink=location.hash.startsWith('#lista=') ? location.hash.split("&")[0] : ''
 let state=loadRoster('')
 try {
   state=loadRoster(rosterLink)
@@ -615,7 +635,7 @@ try {
 let lastGood=JSON.stringify(state)
 const backups=()=>blocked ? [] : JSON.parse(committed||'{}').backups||[]
 window.addEventListener('hashchange',()=>{
-  if (location.hash.startsWith('#lista=')) location.reload()
+  if (location.hash.startsWith('#lista=') || location.hash.includes('admin=')) location.reload()
 })
 function save(reason) {
   try {
@@ -793,7 +813,8 @@ function render() {
   $('go').disabled=!n || n%2!==0
   if (!n) notice('Adicione pelo menos duas duplas.')
   if (n%2) notice('Total ímpar. Adicione mais uma dupla para sortear.')
-  $('go').onclick=()=>start()
+  onlinePanel()
+  $('go').onclick=()=>owner ? sync('close',true) : start()
 }
 function pauseDraw(retry) {
   confirmAction('Sorteio pausado','Não há confrontos compatíveis com todas as regras. Você pode cancelar ou abrir uma exceção só nesta fase. Um jogador poderá ficar dos dois lados.','Abrir exceção',()=>retry(true))
@@ -831,7 +852,7 @@ function titleFor(phase,index) {
   const size=phase.rounds.flat(2).length + Number(phase.bye!=null)
   return stageName(size,index)
 }
-function history() {
+function phaseHistory() {
   return state.phases.slice(0,-1).map((phase,i)=>{
     const games=phase.rounds.flat().map(([a,b])=>{
       const winner=phase.winners[a]
@@ -917,7 +938,7 @@ function showResult(phase) {
   html+='<div class="bar"><button class="neutral" id="edit">'+icon('pen')+'Editar duplas</button>'+
     '<button class="neutral" id="again" '+(pending<2?'disabled':'')+'>'+icon('shuffle')+'Refazer sorteio</button></div>'
   if (pending) html+='<p class="help">'+(pending<2?'Só resta um jogo. Não há como trocar os adversários.':'O sorteio muda apenas os jogos sem resultado.')+'</p>'
-  if (index) html+='<h3>Fases anteriores</h3>'+history()+'<button class="minor" id="back">Voltar uma fase</button>'
+  if (index) html+='<h3>Fases anteriores</h3>'+phaseHistory()+'<button class="minor" id="back">Voltar uma fase</button>'
   html+='<button class="minor" id="restart">Novo campeonato</button>'
   $('results').innerHTML=html
   $('results').querySelectorAll('.side').forEach(button=>{
@@ -981,7 +1002,84 @@ $('add').innerHTML=icon('plus')+'Adicionar'
 $('add').onclick=()=>editTeam()
 $('rules').innerHTML=icon('lock')+'Configurar sorteio'
 $('rules').onclick=rules
+const service='https://truco-inscricao-1212.jeffer1312.workers.dev'
+const accessKey=key+'-registrations'
+const fragment=new URLSearchParams(location.hash.slice(1))
+const ownerLink=fragment.get('admin')
+let owner=''
+if (service) {
+  try {
+    owner=ownerLink || localStorage.getItem(accessKey) || ''
+    if (ownerLink) {
+      localStorage.setItem(accessKey,ownerLink)
+      window.history.replaceState(null,'',location.pathname+location.search)
+    }
+  } catch {
+    $('warning').textContent='Não foi possível salvar o acesso às inscrições neste navegador.'
+  }
+}
+let syncing=false
+let accepting=true
+function onlinePanel(){
+  $('online').hidden=!owner
+  if (!owner) return
+  $('toggle').textContent=accepting?'Encerrar':'Reabrir'
+  $('toggle').disabled=syncing
+  $('sync').disabled=syncing
+  $('onlineLabel').textContent=accepting?'Inscrições online':'Inscrições encerradas'
+  if (!state.phases.length && syncing) $('go').disabled=true
+}
+async function sync(action='entries',drawNow=false){
+  if (!owner || state.phases.length || syncing || dialog.open) return
+  syncing=true
+  onlinePanel()
+  let ready=false
+  try {
+    const response=await fetch(service+'/'+action,{
+      method:action==='entries'?'GET':'POST',
+      headers:{Authorization:'Bearer '+owner},cache:'no-store',
+      signal:AbortSignal.timeout(15000)
+    })
+    if(!response.ok) throw new Error(response.status===403?'Acesso inválido. Abra seu link de organizador.':'Falha ao consultar inscrições.')
+    const {entries,open}=await response.json()
+    if (!Array.isArray(entries) || typeof open!=='boolean') throw new Error('Resposta de inscrição inválida.')
+    accepting=open
+    if (dialog.open || state.phases.length) return
+    const old=state.importedThrough
+    const {added,duplicates}=importEntries(state,entries)
+    if(old!==state.importedThrough && !save('Antes de importar inscrições')) return
+    if(duplicates.length){
+      $('duplicates').hidden=false
+      $('duplicateText').textContent='Já na lista, sem repetir: '+duplicates.map(d=>names(d)).join(', ')+'.'
+    }
+    const stamp=new Date().toLocaleTimeString('pt-BR',{hour:'2-digit',minute:'2-digit'})
+    $('syncNote').textContent=added ? 'Incluídas agora: '+added+'. Confira a lista.' : 'Atualizado às '+stamp+'.'
+    ready=drawNow && !open && !added && !duplicates.length && state.teams.length>0 && state.teams.length%2===0
+    if (drawNow && (added || duplicates.length)) $('syncNote').textContent+=' Confira antes de sortear de novo.'
+  } catch(error) {
+    $('syncNote').textContent=error.message==='Acesso inválido. Abra seu link de organizador.'?error.message:'Sem sincronização. Verifique a conexão e toque em Atualizar antes de sortear.'
+  } finally {
+    syncing=false
+    if (!state.phases.length) $('go').disabled=!state.teams.length || state.teams.length%2!==0
+    onlinePanel()
+  }
+  if (ready) start()
+}
+function setupOnline(){
+  if (!owner) return
+  $('sync').onclick=()=>sync()
+  $('toggle').onclick=()=>sync(accepting?'close':'open')
+  $('dismiss').onclick=()=>{$('duplicates').hidden=true}
+  const poll=()=>{
+    if (!document.hidden && !state.phases.length && !dialog.open && !syncing) sync()
+  }
+  setInterval(poll,12000)
+  document.addEventListener('visibilitychange',poll)
+  poll()
+}
+
 render()
+setupOnline()
 
 </script>
 </body>
