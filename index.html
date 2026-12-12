@@ -269,6 +269,13 @@ h3{font-size:16px;margin:20px 0 9px}
 #results p{font-size:14px;color:var(--muted)}
 #results .bar{margin-top:16px}
 #results .bar button{flex:1}
+ .savebar{display:flex;align-items:center;justify-content:center;gap:14px;font-size:13px;color:var(--muted);padding:4px 0}
+.savebar button{color:var(--green);text-decoration:underline;text-underline-offset:3px}
+#results .minor{display:flex;justify-content:center;margin:8px auto 0;color:var(--muted);font-size:14px}
+#results .bar button{padding-inline:7px;line-height:1.2;min-height:48px}
+#results .bar button:disabled{opacity:.55}
+.record button{font-size:14px;display:flex;margin-top:3px;color:#126147}
+#results .help{font-size:13px;margin:6px 0 0;text-align:center}
 
 .playing .hero{padding-block:9px;max-width:450px}
 .playing .eyebrow{display:none}
@@ -351,6 +358,7 @@ h2{font-size:20px}
  </section>
  <section hidden id="results" tabindex="-1"></section>
  <div class="foot" id="foot"></div>
+ <div class="savebar"><span id="saved" role="status"></span><button id="copies" hidden>Cópias salvas</button></div>
 </main>
 <footer><div class="wrap"><div id="notice" role="status" hidden></div><button class="primary" id="go"></button></div></footer>
 <dialog id="modal" aria-labelledby="title"></dialog>
@@ -386,14 +394,25 @@ function draw(teams, groups, random = Math.random, allowConflict = false) {
   }
   const games = match(ids)
   if (!games) return {error:"impossible"}
-  const rounds = []
-  for (const game of games) {
-    const slot = rounds.find(batch => batch.flat().every(id => game.every(other => !shared(id, other))))
-    if (slot) slot.push(game)
-    else rounds.push([game])
-  }
-  return {rounds}
+  return {rounds:schedule(teams,[games],{})}
 }
+
+function schedule(teams,batches,winners) {
+  const byId=new Map(teams.map(t=>[t.id,t]))
+  const rounds=batches.map(batch=>batch.filter(([id])=>winners[id]!=null))
+  batches.forEach((batch,index)=>{
+    for (const game of batch) {
+      if (winners[game[0]]!=null) continue
+      const fits=round=>round.flat().every(id=>game.every(other=>
+        !commonPlayers(byId.get(id),byId.get(other)).length))
+      const slot=fits(rounds[index]) ? rounds[index] : rounds.find(fits)
+      if (slot) slot.push(game)
+      else rounds.push([game])
+    }
+  })
+  return rounds.filter(batch=>batch.length)
+}
+
 function qualifiers(phase) {
   const ids = []
   for (const game of phase.rounds.flat()) {
@@ -421,18 +440,7 @@ function advance(teams, phases, random = Math.random, excluded = [], exception =
 
 function drawStage(active, phases, random, excluded, exception, manual = []) {
   const ids = active.map(team => team.id)
-  const entries = new Map()
-  for (const team of active) {
-    for (const name of team.players.map(playerKey)) {
-      if (!entries.has(name)) entries.set(name,[])
-      entries.get(name).push(team.id)
-    }
-  }
-  const restricted = ids.filter(id => excluded.includes(id))
-  // A contagem da semifinal inclui a dupla que poderá folgar.
-  const groups = exception || ids.length===2 ? [] :
-    [restricted,...entries.values()].filter(group => group.length===2 || (group.length>2 && ids.length>4))
-  groups.push(...manual)
+  const groups = stageGroups(active,excluded,exception,manual)
   const choices = ids.length%2 ? ids : [null]
   const options = []
   const canShare = exception || ids.length<=4
@@ -478,7 +486,74 @@ function loadRoster(hash) {
   const teams = pairs.map((players,i) => ({players,id:i+1,title:''}))
   return {teams,excluded,groups:[],phases:[]}
 }
-if (typeof module !== 'undefined') module.exports = {startDraw,loadRoster,draw,advance,podium,commonPlayers}
+function stageGroups(active,excluded,exception,manual) {
+  const ids = active.map(team => team.id)
+  const entries = new Map()
+  for (const team of active) {
+    for (const name of team.players.map(playerKey)) {
+      if (!entries.has(name)) entries.set(name,[])
+      entries.get(name).push(team.id)
+    }
+  }
+  const restricted = ids.filter(id => excluded.includes(id))
+  // A contagem da semifinal inclui a dupla que poderá folgar.
+  const groups = exception || ids.length===2 ? [] :
+    [restricted,...entries.values()].filter(group => group.length===2 || (group.length>2 && ids.length>4))
+  groups.push(...manual)
+  return groups
+}
+
+function reschedule(teams,phase,batches=phase.rounds) {
+  const previous=phase.rounds.flat()
+  const numbers={}
+  batches.flat().forEach(([a],index)=>{
+    numbers[a]=phase.numbers?.[previous[index][0]] ?? index+1
+  })
+  const rounds=schedule(teams,batches,phase.winners)
+  for(const batch of rounds) batch.sort(([a],[b])=>numbers[a]-numbers[b])
+  return {...phase,rounds,numbers}
+}
+
+function redraw(state,random=Math.random) {
+  const {teams,phases,excluded}=state
+  const phase=phases.at(-1)
+  const games=phase.rounds.flat()
+  const pending=games.filter(([a])=>phase.winners[a]==null)
+  const ids=games.flat()
+  const active=teams.filter(t=>ids.includes(t.id) || t.id===phase.bye)
+  const manual=phases.length===1 ? state.groups.map(g=>g.ids) : []
+  const groups=stageGroups(active,excluded,false,manual)
+  const open=pending.flat()
+  const available=active.filter(t=>open.includes(t.id))
+  // Impedir um dos pares antigos garante uma combinação diferente.
+  for (const pair of pending) {
+    const next=draw(available,[...groups,pair],random,active.length===4)
+    if (next.error) continue
+    const replacements=next.rounds.flat()
+    const rounds=phase.rounds.map(batch=>batch.map(game=>
+      phase.winners[game[0]]==null ? replacements.shift() : game))
+    return reschedule(teams,phase,rounds)
+  }
+  return {error:'unchanged'}
+}
+if (typeof module !== 'undefined') module.exports = {redraw,startDraw,loadRoster,draw,advance,podium,commonPlayers}
+
+function recordWinner(state,index,game,winner) {
+  const phase=state.phases[index]
+  if (winner==null) delete phase.winners[game]
+  else phase.winners[game]=winner
+  state.phases.length=index+1
+}
+if (typeof module !== 'undefined') module.exports={commitState,recordWinner}
+
+function commitState(storage,key,previous,state,reason,when) {
+  const {backups=[],...data}=JSON.parse(previous || '{}')
+  if (reason && previous) backups.unshift({reason,when,data})
+  const next=JSON.stringify({...state,backups})
+  if (storage.getItem(key)!==previous) throw new Error("stale")
+  storage.setItem(key,next)
+  return next
+}
 
 if (window.self !== window.top) document.body.classList.add("embedded")
 const $ = id => document.getElementById(id)
@@ -503,34 +578,70 @@ try {
 } catch {
   $('warning').textContent='Link de inscrição inválido. Abra novamente o link completo.'
 }
+let committed=null
+let blocked=false
+function unpack(raw) {
+  const {backups,...data}=JSON.parse(raw)
+  if (!data.phases) data.phases=data.rounds ? [{rounds:data.rounds,winners:{}}] : []
+  if (!data.excluded) {
+    const original=data.groups.find(g=>playerKey(g.name)==='')
+    data.excluded=original?.ids || []
+    data.groups=data.groups.filter(g=>g!==original)
+  }
+  return data
+}
 try {
-  const saved=localStorage.getItem(key)
-  if (saved) {
-    state=JSON.parse(saved)
-    if (!state.phases) state.phases=state.rounds ? [{rounds:state.rounds,winners:{}}] : []
-    if (!state.excluded) {
-      const original=state.groups.find(g=>playerKey(g.name)==='')
-      state.excluded=original?.ids || []
-      state.groups=state.groups.filter(g=>g!==original)
-    }
-  } else if (state.teams.length) {
-    localStorage.setItem(key,JSON.stringify(state))
+  committed=localStorage.getItem(key)
+  if (committed) state=unpack(committed)
+  else if (state.teams.length) {
+    const initial=JSON.stringify(state)
+    localStorage.setItem(key,initial)
+    committed=initial
   }
 } catch {
-  $('warning').textContent='Não consegui acessar os dados salvos. Mantenha esta página aberta.'
+  blocked=true
+  $('warning').textContent='Não foi possível acessar o campeonato salvo. Libere o armazenamento do navegador e recarregue a página.'
 }
+let lastGood=JSON.stringify(state)
+const backups=()=>blocked ? [] : JSON.parse(committed||'{}').backups||[]
 window.addEventListener('hashchange',()=>{
   if (location.hash.startsWith('#lista=')) location.reload()
 })
-function save() {
+function save(reason) {
   try {
-    localStorage.setItem(key,JSON.stringify(state))
+    if (blocked) throw new Error('blocked')
+    committed=commitState(localStorage,key,committed,state,reason,Date.now())
+    lastGood=JSON.stringify(state)
     $('warning').textContent=''
-  } catch {
-    $('warning').textContent='Este navegador não salvou as alterações. Mantenha a página aberta e copie o resultado.'
+  } catch (error) {
+    state=JSON.parse(lastGood)
+    $('warning').textContent=error.message==='stale'
+      ? 'Outra aba salvou alterações. Recarregue a página para ver os dados atuais. Esta alteração não foi salva.'
+      : 'Não foi possível salvar. A alteração foi desfeita. Confira o espaço e as permissões do navegador.'
+    render()
+    window.scrollTo(0,0)
+    return false
   }
   render()
+  return true
 }
+function showCopies() {
+  const copies=backups()
+  const rows=copies.map(({reason,when,data})=>{
+    const results=data.phases.reduce((n,p)=>n+Object.keys(p.winners).length,0)
+    const date=new Date(when).toLocaleString('pt-BR')
+    return `<button class="row"><span class="name">${esc(reason)}<small>${esc(date)} · ${data.teams.length} duplas · ${results} ${results===1?"vitória":"vitórias"}</small></span>${icon('arrow')}</button>`
+  }).join('')
+  openPanel('Cópias salvas','<p>Escolha uma cópia para restaurar. Os dados ficam neste navegador.</p><div class="panel" id="versions">'+rows+'</div>')
+  Array.from($('versions').children).forEach((button,i)=>{
+    button.onclick=()=>confirmAction('Restaurar esta cópia?',copies[i].reason+'. O estado atual também ficará salvo nas cópias.','Restaurar',()=>{
+      state=unpack(JSON.stringify(copies[i].data))
+      save('Antes de restaurar')
+      window.scrollTo(0,0)
+    })
+  })
+}
+$('copies').onclick=showCopies
 const teamById = id => state.teams.find(t => t.id === id)
 const names = t => t.players.join(' e ')
 const label = t => t.title ? t.title+' ('+names(t)+')' : names(t)
@@ -554,7 +665,7 @@ function check(value,text,checked) {
   return `<label class="check"><input type="checkbox" value="${value}" ${checked?'checked':''}>${esc(text)}</label>`
 }
 const selection = () => Array.from(dialog.querySelectorAll('input:checked'),el => Number(el.value))
-function editForm(title,body,submit,remove) {
+function editForm(title,body,submit,remove,reason) {
   openPanel(title,`<form id="form">${body}<div class="error" id="error" role="alert"></div>
     <div class="actions">${remove?'<button type="button" class="danger" id="remove">Excluir</button>':''}
     <button class="primary">Salvar</button></div></form>`)
@@ -564,12 +675,13 @@ function editForm(title,body,submit,remove) {
     const error=submit()
     if (error) { $('error').textContent=error; return }
     dialog.close()
-    save()
+    save(reason)
   }
 }
 function editTeam(team) {
   const id=team?.id ?? Math.max(0,...state.teams.map(t=>t.id))+1
-  const checks=state.groups.map((g,i)=> check(i,g.name,g.ids.includes(id))).join('')
+  const playing=state.phases.length>0
+  const checks=playing ? "" : state.groups.map((g,i)=> check(i,g.name,g.ids.includes(id))).join('')
   editForm(team?'Editar dupla':'Nova dupla',
     field('a','Jogador 1',team?.players[0],'Ex. João')+field('b','Jogador 2',team?.players[1],'Ex. Zé')+
     '<label>Nome da dupla (opcional)<input id="nickname" maxlength="48" value="'+esc(team?.title||'')+'" placeholder="Ex. Os Zapeiros"></label>'+
@@ -584,17 +696,27 @@ function editTeam(team) {
       const entry={id,players,title:$('nickname').value.trim()}
       if (team) Object.assign(team,entry)
       else state.teams.push(entry)
+      if (playing) {
+        const phase=state.phases.at(-1)
+        state.phases[state.phases.length-1]=reschedule(state.teams,phase)
+        return
+      }
       const selected=selection()
       state.groups.forEach((g,i)=>{
         g.ids=g.ids.filter(v=>v!==id)
         if (selected.includes(i)) g.ids.push(id)
       })
-    }, team && (()=>confirmAction('Excluir dupla?',label(team),'Excluir',()=>{
+    }, team && !playing && (()=>confirmAction('Excluir dupla?',label(team),'Excluir',()=>{
       state.teams=state.teams.filter(t=>t.id!==id)
       state.excluded=state.excluded.filter(v=>v!==id)
       for (const g of state.groups) g.ids=g.ids.filter(v=>v!==id)
       save()
-    })))
+    })),playing?'Antes de editar dupla':null)
+}
+function editRoster() {
+  const rows=state.teams.map(team=>'<button class="row"><span class="name">'+teamHtml(team)+'</span>'+icon('pen')+'</button>').join('')
+  openPanel('Editar duplas','<p>Os confrontos e as vitórias ficam mantidos. Para adicionar ou excluir duplas, inicie outro campeonato.</p><div class="panel" id="roster">'+rows+'</div>')
+  Array.from($('roster').children).forEach((button,i)=>button.onclick=()=>editTeam(state.teams[i]))
 }
 function rules() {
   openPanel('Bloqueios da 1ª fase',`<p>Duplas do mesmo grupo não se enfrentam. Para bloquear só um confronto, crie um grupo com as duas duplas.</p>
@@ -633,6 +755,8 @@ function notice(message='') {
   $('notice').textContent=message
 }
 function render() {
+  $('copies').hidden=!backups().length
+  $('saved').textContent=$('warning').textContent || !committed ? '' : '✓ Salvo neste navegador'
   const {teams,phases}=state
   document.body.classList.toggle("playing",phases.length>0)
   const n=teams.length
@@ -669,8 +793,8 @@ function start(exception=false) {
   state.phases=[{rounds:result.rounds,winners:{}}]
   refreshStage()
 }
-function refreshStage() {
-  save()
+function refreshStage(reason) {
+  if (!save(reason)) return
   $('results').focus({preventScroll:true})
   window.scrollTo(0,0)
 }
@@ -697,7 +821,8 @@ function history() {
     const games=phase.rounds.flat().map(([a,b])=>{
       const winner=phase.winners[a]
       const loser=winner===a?b:a
-      return '<div class="record"><b>'+esc(label(teamById(winner)))+'</b> venceu '+esc(label(teamById(loser)))+'</div>'
+      return '<div class="record"><b>'+esc(label(teamById(winner)))+'</b> venceu '+esc(label(teamById(loser)))+
+        '<button data-correction="'+i+'" data-first="'+a+'" data-other="'+loser+'">'+icon('pen')+'Corrigir resultado</button></div>'
     }).join('')
     const bye=phase.bye!=null?'<div class="record">Folga · '+esc(label(teamById(phase.bye)))+'</div>':''
     return '<details><summary>'+titleFor(phase,i)+'</summary>'+bye+games+'</details>'
@@ -713,17 +838,20 @@ function podiumHtml(result,text) {
     <div>2º lugar · ${esc(label(runnerUp))} · ${money(second)}</div></div>`
 }
 function chooseWinner(phase,first,id) {
+  const index=state.phases.indexOf(phase)
   const previous=phase.winners[first]
+  const past=index<state.phases.length-1
   const update=()=>{
-    if (previous===id) delete phase.winners[first]
-    else phase.winners[first]=id
-    save()
-    if (podium(phase)) window.scrollTo(0,0)
+    recordWinner(state,index,first,previous===id?null:id)
+    if (!save(previous==null ? null : 'Antes de corrigir resultado')) return
+    if (past || podium(phase)) window.scrollTo(0,0)
     else document.querySelector('[data-team="'+id+'"]').focus({preventScroll:true})
   }
-  if (previous==null) update()
-  else if (previous===id) confirmAction('Desmarcar vitória?',label(teamById(id)),'Desmarcar',update)
-  else confirmAction('Corrigir resultado?',label(teamById(id))+' passa a ser a dupla vencedora.','Corrigir',update)
+  if (previous==null) return update()
+  if (previous===id) return confirmAction('Desmarcar vitória?',label(teamById(id))+' voltará a jogar esta partida. O resultado atual ficará nas cópias salvas.','Desmarcar',update)
+  const affected=state.phases.slice(index+1).map((p,i)=>titleFor(p,index+i+1))
+  const warning=past?' Será preciso refazer as fases seguintes ('+affected.join(', ')+').':''
+  confirmAction('Corrigir resultado?',label(teamById(id))+' passa a ser a dupla vencedora.'+warning+' O campeonato atual ficará nas cópias salvas.','Corrigir',update)
 }
 function showResult(phase) {
   const {rounds,winners,bye}=phase
@@ -737,13 +865,13 @@ function showResult(phase) {
   const text=['🃏 Truco Mineiro · 12/12',title]
   let html=result?podiumHtml(result,text):''
   html+='<div class="heading"><h2>'+title+'</h2><button class="neutral" id="copy">'+icon('copy')+'Copiar</button></div>'
-  html+='<p>'+(qualified?'Toque em uma dupla para corrigir o resultado.':'Toque na dupla que ganhou cada jogo.')+' '+note+'</p>'
+  html+='<p>'+(qualified?'Toque em uma dupla para corrigir o resultado.':'Toque na vencedora. Para corrigir, toque na outra dupla.')+' '+note+'</p>'
   if (note) text.push(note)
   if (bye!=null) {
     text.push('Folga · '+label(teamById(bye))+' passa direto')
     html+='<div class="bye"><strong>Folga</strong> · '+esc(label(teamById(bye)))+' passa direto pra próxima fase.</div>'
   }
-  let number=0
+  let position=0
   rounds.forEach((batch,i)=>{
     if (rounds.length>1) {
       text.push('', 'Rodada '+(i+1))
@@ -759,7 +887,8 @@ function showResult(phase) {
         return `<button class="side" data-game="${a}" data-team="${t.id}" aria-pressed="${won}">
           <span>${teamHtml(t)}</span>${won?'<b>✓ Vitória</b>':''}</button>`
       }
-      number++
+      position++
+      const number=phase.numbers?.[a] ?? position
       text.push('Jogo '+number+' · '+label(l)+' × '+label(r))
       if (winner!=null) text.push('✓ '+label(teamById(winner)))
       else if (conflict) text.push(conflict)
@@ -769,23 +898,40 @@ function showResult(phase) {
     }
     html+='</div>'
   })
-  const backLabel=index?'Voltar uma fase':'Editar duplas'
-  const again=!index && !done?'<button class="neutral" id="again">Sortear de novo</button>':''
-  html+='<div class="bar"><button class="neutral" id="back">'+backLabel+'</button>'+again+'</div>'
-  if (index) html+='<h3>Fases anteriores</h3>'+history()
-  if (result) html+='<button class="neutral full" id="restart">Novo campeonato</button>'
+  const pending=total-done
+  html+='<div class="bar"><button class="neutral" id="edit">'+icon('pen')+'Editar duplas</button>'+
+    '<button class="neutral" id="again" '+(pending<2?'disabled':'')+'>'+icon('shuffle')+'Refazer sorteio</button></div>'
+  if (pending) html+='<p class="help">'+(pending<2?'Só resta um jogo. Não há como trocar os adversários.':'O sorteio muda apenas os jogos sem resultado.')+'</p>'
+  if (index) html+='<h3>Fases anteriores</h3>'+history()+'<button class="minor" id="back">Voltar uma fase</button>'
+  html+='<button class="minor" id="restart">Novo campeonato</button>'
   $('results').innerHTML=html
   $('results').querySelectorAll('.side').forEach(button=>{
     button.onclick=()=>chooseWinner(phase,Number(button.dataset.game),Number(button.dataset.team))
   })
-  if ($('again')) $('again').onclick=()=>confirmAction('Sortear de novo?','O sorteio atual será substituído.','Sortear',start)
-  $('back').onclick=()=>confirmAction(backLabel+'?',index?'O sorteio e os resultados desta fase serão apagados. Os resultados anteriores ficam salvos.':'Os jogos e resultados serão apagados. As duplas e os bloqueios ficam salvos.','Voltar',()=>{
-    state.phases.pop()
-    refreshStage()
+  $('results').querySelectorAll('[data-correction]').forEach(button=>{
+    const previous=state.phases[Number(button.dataset.correction)]
+    button.onclick=()=>chooseWinner(previous,Number(button.dataset.first),Number(button.dataset.other))
   })
-  if ($('restart')) $('restart').onclick=()=>confirmAction('Novo campeonato?','Todo o histórico e os resultados serão apagados. As duplas e os bloqueios ficam salvos.','Reiniciar',()=>{
+  $('edit').onclick=editRoster
+  $('again').onclick=()=>{
+    const next=redraw(state)
+    if (next.error) {
+      openPanel('Sorteio mantido','<p>Não existe outra combinação para os jogos pendentes que respeite as regras.</p>')
+      return
+    }
+    confirmAction('Refazer sorteio?', 'Só os '+pending+' jogos pendentes desta fase mudam. As vitórias e a folga ficam mantidas. O sorteio anterior ficará nas cópias salvas.','Refazer',()=>{
+      state.phases[index]=next
+      refreshStage('Antes de refazer o sorteio')
+    })
+  }
+  if (index) $('back').onclick=()=>confirmAction('Voltar uma fase?','A fase atual sairá do campeonato. Você poderá restaurá-la pelas cópias salvas.','Voltar',()=>{
+    state.phases.pop()
+    refreshStage('Antes de voltar uma fase')
+  })
+  $('restart').onclick=()=>confirmAction('Novo campeonato?','O campeonato atual ficará nas cópias salvas. Você volta à lista para adicionar, editar ou excluir duplas.','Começar outro',()=>{
     state.phases=[]
-    refreshStage()
+    save('Campeonato anterior')
+    window.scrollTo(0,0)
   })
   $('foot').textContent=''
   $('copy').onclick=()=>copyResults(text,$('copy'))
