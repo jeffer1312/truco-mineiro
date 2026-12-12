@@ -204,7 +204,7 @@ button,input{font:inherit;color:inherit}
 button{cursor:pointer;background:none;border:0;padding:0;display:inline-flex;align-items:center;justify-content:center;gap:7px;min-height:44px;font-weight:700;touch-action:manipulation}
 button:disabled{opacity:.53;cursor:default}
 button:active:not(:disabled){transform:translateY(1px)}
-button:hover:not(:disabled){filter:brightness(.95)}
+@media(hover:hover) and (pointer:fine){button:hover:not(:disabled){filter:brightness(.95)}}
 :focus-visible{outline:3px solid #389ed9;outline-offset:2px}
 svg{display:block}
 .icon{width:20px;height:20px;fill:none;stroke:currentColor;stroke-linecap:round;stroke-linejoin:round;stroke-width:1.9;flex:none}
@@ -324,6 +324,42 @@ h2{font-size:20px}
 .eyebrow{font-size:9px}
 }
 @media(prefers-reduced-motion:no-preference){dialog[open],#results:not([hidden]){animation:show .22s ease-out}@keyframes show{from{opacity:0;transform:translateY(8px)}}}
+
+header{padding-top:env(safe-area-inset-top)}
+body{padding-bottom:env(safe-area-inset-bottom)}
+button,.navlink{-webkit-tap-highlight-color:transparent;-webkit-user-select:none;user-select:none;touch-action:manipulation}
+.navlink:active{transform:scale(.98)}
+.switcher{display:flex;padding:4px;border-radius:15px;background:#e5e6da;gap:4px;margin:0 auto 15px}
+.navlink{min-height:44px;flex:1;display:flex;align-items:center;justify-content:center;font-size:15px;font-weight:700;text-decoration:none;color:var(--muted);border-radius:12px}
+.navlink[aria-current]{background:var(--green);color:white}
+#gate{max-width:480px;margin:16px auto}
+#login{padding:22px}
+#login p,.hint{color:var(--muted);font-size:15px;margin:10px 0 18px}
+#pin{font-size:21px;letter-spacing:.15em}
+#tools{display:flex;gap:8px;align-items:center;justify-content:space-between;margin:0 0 12px}
+#tools a,#tools button{font-size:14px;font-weight:bold;color:var(--green);min-height:44px;display:inline-flex;align-items:center;gap:6px}
+#tools #payments{background:var(--green);color:#fff;padding:0 13px;border-radius:12px}
+#tools a{text-decoration:none}
+#modal:has(#ledger){width:min(96%,520px);padding:16px 18px;max-height:90dvh}
+#ledger{display:grid;grid-template-columns:1fr 1fr;gap:8px;background:var(--green);color:#fff;padding:15px;border-radius:14px}
+#ledger b{display:block;font-size:21px;color:#ffcf70}
+#ledger span{font-size:13px}
+#modal:has(#ledger) h3{margin:15px 0 5px;font-size:15px;color:var(--green);overflow-wrap:anywhere}
+.payer{padding:5px 0;display:flex;align-items:center;gap:6px;justify-content:space-between;font-size:15px;border-bottom:1px solid var(--line);overflow-wrap:anywhere}
+.payer button{padding:0 10px;min-width:117px;background:#f7eed5;color:#794900;border-radius:11px;font-size:14px}
+.payer button[aria-pressed=true]{background:#dceee3;color:#07553b}
+.payer button[aria-pressed=true]:before{content:'✓'}
+#modal:has(#ledger) .heading{margin-bottom:6px}
+#cashTools{display:flex;align-items:center;justify-content:space-between}
+#cashTools label{display:flex;align-items:center;gap:5px;min-height:44px}
+#cashTools button{font-size:14px}
+#cashError{color:var(--red);font-size:14px;font-weight:bold}
+#modal:has(#ledger) .hint{margin:7px 0;font-size:13px}
+#online{padding:12px 14px 3px}
+#online .flex{display:flex;align-items:center;justify-content:space-between}
+#online button{margin-right:0}
+#online #toggle{color:#77401d}
+@media(max-width:360px){#tools a,#tools button{font-size:13px}#tools #payments{padding:0 9px}.navlink{font-size:14px}}
 </style>
 <body>
 <header>
@@ -351,9 +387,26 @@ h2{font-size:20px}
  <div class="info"><div class="wrap"><span id="date"></span><button id="prizes"></button></div></div>
 </header>
 <main class="wrap">
+ <section hidden id="gate">
+  <nav class="switcher"><a class="navlink" href="https://truco.hangar.dev.br/">Inscrever dupla</a><span class="navlink" aria-current="page">Organizador</span></nav>
+  <form id="login" class="panel">
+   <h2>Área do organizador</h2>
+   <p>Entre para ver as duplas, conferir os pagamentos e sortear os jogos.</p>
+   <label>Código de acesso<input id="pin" type="password" inputmode="numeric" autocomplete="current-password" enterkeyhint="go" required maxlength="12" placeholder="10 dígitos"></label>
+   <div role="alert" id="loginError" class="error"></div>
+   <button id="enter" class="primary">Entrar</button>
+   <p>O acesso fica salvo neste navegador até você sair.</p>
+  </form>
+ </section>
+ <div id="workspace" hidden>
+ <nav id="tools" hidden>
+  <a href="https://truco.hangar.dev.br/">Inscrever dupla</a>
+  <button id="payments">Pagamentos</button>
+  <button id="logout">Sair</button>
+ </nav>
  <div id="warning" role="status"></div>
  <section id="registration">
-  <div class="panel" id="online" hidden><strong id="onlineLabel">Inscrições online</strong><small id="syncNote" role="status">Consultando inscrições…</small><div><button id="sync">Atualizar</button><button id="toggle">Encerrar</button></div><div id="duplicates" hidden><span id="duplicateText" role="alert"></span> <button id="dismiss">OK</button></div></div>
+  <div class="panel" id="online" hidden><strong id="onlineLabel">Inscrições online</strong><small id="syncNote" role="status">Consultando inscrições…</small><div class="flex"><button id="sync">Atualizar</button><button id="toggle">Encerrar</button></div><div id="duplicates" hidden><span id="duplicateText" role="alert"></span> <button id="dismiss">OK</button></div></div>
   <div class="heading"><h2>Duplas<span class="count" id="count"></span></h2><button class="outline" id="add"></button></div>
   <div class="panel" id="teams"></div>
   <button id="rules"></button>
@@ -361,8 +414,9 @@ h2{font-size:20px}
  <section hidden id="results" tabindex="-1"></section>
  <div class="foot" id="foot"></div>
  <div class="savebar"><span id="saved" role="status"></span><button id="copies" hidden>Cópias salvas</button></div>
+</div>
 </main>
-<footer><div class="wrap"><div id="notice" role="status" hidden></div><button class="primary" id="go"></button></div></footer>
+<footer hidden id="bottom"><div class="wrap"><div id="notice" role="status" hidden></div><button class="primary" id="go"></button></div></footer>
 <dialog id="modal" aria-labelledby="title"></dialog>
 <script>
 function playerKey(name) {
@@ -538,24 +592,50 @@ function redraw(state,random=Math.random) {
   }
   return {error:'unchanged'}
 }
-if (typeof module !== 'undefined') module.exports = {importEntries,redraw,startDraw,loadRoster,draw,advance,podium,commonPlayers}
+if (typeof module !== 'undefined') module.exports = {reconcileRoster,paymentSummary,redraw,startDraw,loadRoster,draw,advance,podium,commonPlayers}
 
-function importEntries(state,entries) {
+function sameTeam(team,row) {
+  const names=row.players.map(playerKey)
+  return team.players.every(p=>names.includes(playerKey(p)))
+}
+
+function reconcileRoster(state,rows,retired=[]) {
+  if (state.phases.length) return {added:0,duplicates:[],changed:false}
+  const previous=JSON.stringify(state)
+  const removed=state.teams.filter(t=>retired.includes(t.id) || (t.remoteId && !rows.some(r=>r.id===t.remoteId))).map(t=>t.id)
+  if (removed.length) {
+    state.teams=state.teams.filter(t=>!removed.includes(t.id))
+    state.excluded=state.excluded.filter(id=>!removed.includes(id))
+    for(const group of state.groups) group.ids=group.ids.filter(id=>!removed.includes(id))
+  }
   const duplicates=[]
   let added=0
-  if(state.phases.length) return {added,duplicates}
-  for(const {id,players,title} of entries){
-    if (id<=(state.importedThrough||0)) continue
-    const names=players.map(playerKey)
-    if(state.teams.some(t=>t.players.every(p=>names.includes(playerKey(p))))) {
-      duplicates.push({id,players,title})
-    } else {
-      state.teams.push({id:Math.max(0,...state.teams.map(t=>t.id))+1,players,title})
+  for(const row of rows) {
+    let team=state.teams.find(t=>t.remoteId===row.id)
+    if (!team) {
+      team=state.teams.find(t=>!t.remoteId && sameTeam(t,row))
+      if (team && !row.seed && row.id>(state.importedThrough||0)) duplicates.push(row)
+    }
+    if (!team) {
+      team={id:Math.max(0,...state.teams.map(t=>t.id))+1,players:row.players,title:row.title}
+      state.teams.push(team)
       added++
     }
-    state.importedThrough=id
+    if (team.remoteId && (!sameTeam(team,row) || team.title!==row.title)) {
+      team.players=row.players
+      team.title=row.title
+    }
+    team.remoteId=row.id
+    if (row.excluded && !state.excluded.includes(team.id)) state.excluded.push(team.id)
+    state.importedThrough=Math.max(row.id,state.importedThrough||0)
   }
-  return {added,duplicates}
+  const order=new Map(rows.filter(row=>row.seed).map(row=>[row.id,row.seed-1]))
+  state.teams.sort((a,b)=>(order.get(a.remoteId)??rows.length)-(order.get(b.remoteId)??rows.length))
+  return {added,duplicates,changed:previous!==JSON.stringify(state)}
+}
+function paymentSummary(teams,rows) {
+  const paid=teams.reduce((total,t)=>total+(rows.find(r=>r.id===t.remoteId)?.paid.filter(Boolean).length||0),0)
+  return {paid,remaining:teams.length*2-paid}
 }
 
 function recordWinner(state,index,game,winner) {
@@ -700,10 +780,14 @@ function editForm(title,body,submit,remove,reason) {
     <div class="actions">${remove?'<button type="button" class="danger" id="remove">Excluir</button>':''}
     <button class="primary">Salvar</button></div></form>`)
   if (remove) $('remove').onclick=remove
-  $('form').onsubmit = event => {
+  $('form').onsubmit = async event => {
     event.preventDefault()
-    const error=submit()
-    if (error) { $('error').textContent=error; return }
+    const form=event.currentTarget
+    const send=form.querySelector('.primary')
+    send.disabled=true
+    let error
+    try {error=await submit()} catch (err) {error=failure(err)}
+    if (error) { form.querySelector('.error').textContent=error;send.disabled=false;return }
     dialog.close()
     save(reason)
   }
@@ -717,13 +801,21 @@ function editTeam(team) {
     '<label>Nome da dupla (opcional)<input id="nickname" maxlength="48" value="'+esc(team?.title||'')+'" placeholder="Ex. Os Zapeiros"></label>'+
     '<p>Se alguém jogar de novo, use o mesmo nome. Para pessoas diferentes com o mesmo nome, inclua o sobrenome.</p>'+
     (checks?'<fieldset><legend>Grupos que não se enfrentam</legend>'+checks+'</fieldset>':''),
-    () => {
+    async () => {
       const players=[$('a').value.trim(),$('b').value.trim()]
       if (players.some(p=>!p)) return 'Informe os dois jogadores.'
       const keys=players.map(playerKey)
       if (keys[0]===keys[1]) return 'Diferencie os nomes dos jogadores.'
       if (state.teams.some(t=>t.id!==id && t.players.every(p=>keys.includes(playerKey(p))))) return 'Essa dupla já está inscrita.'
       const entry={id,players,title:$('nickname').value.trim()}
+      const selected=selection()
+      if(owner) {
+        const remote=team && entries.find(r=>team.remoteId===r.id || sameTeam(team,r))
+        const result=await request('manage',{id:remote?.id,previous:remote?.players,players,title:entry.title})
+        entry.remoteId=result.id
+        if(remote) Object.assign(remote,{players,title:entry.title})
+        else entries.push({id:result.id,players,title:entry.title,paid:[false,false]})
+      }
       if (team) Object.assign(team,entry)
       else state.teams.push(entry)
       if (playing) {
@@ -731,12 +823,19 @@ function editTeam(team) {
         state.phases[state.phases.length-1]=reschedule(state.teams,phase)
         return
       }
-      const selected=selection()
       state.groups.forEach((g,i)=>{
         g.ids=g.ids.filter(v=>v!==id)
         if (selected.includes(i)) g.ids.push(id)
       })
-    }, team && !playing && (()=>confirmAction('Excluir dupla?',label(team),'Excluir',()=>{
+    }, team && !playing && (()=>confirmAction('Excluir dupla?',label(team),'Excluir',async()=>{
+      if(owner) {
+        const remote=entries.find(r=>team.remoteId===r.id || sameTeam(team,r))
+        if(remote){
+          try{ await request('manage',{id:remote.id,previous:remote.players,remove:true}) }
+          catch(error){ openPanel('Dupla mantida','<p>'+esc(failure(error))+'</p>');return }
+          entries=entries.filter(r=>r.id!==remote.id)
+        }
+      }
       state.teams=state.teams.filter(t=>t.id!==id)
       state.excluded=state.excluded.filter(v=>v!==id)
       for (const g of state.groups) g.ids=g.ids.filter(v=>v!==id)
@@ -1006,79 +1105,237 @@ const service='https://truco-inscricao-1212.jeffer1312.workers.dev'
 const accessKey=key+'-registrations'
 const fragment=new URLSearchParams(location.hash.slice(1))
 const ownerLink=fragment.get('admin')
-let owner=''
-if (service) {
-  try {
-    owner=ownerLink || localStorage.getItem(accessKey) || ''
-    if (ownerLink) {
-      localStorage.setItem(accessKey,ownerLink)
-      window.history.replaceState(null,'',location.pathname+location.search)
-    }
-  } catch {
-    $('warning').textContent='Não foi possível salvar o acesso às inscrições neste navegador.'
-  }
-}
+const localMode=location.protocol==='file:' && !ownerLink
+let owner=ownerLink||''
 let syncing=false
 let accepting=true
+let entries=[]
+let active=false
+let paymentBusy=false
+
+if(!localMode){
+  try {
+    if(!owner) owner=localStorage.getItem(accessKey)||''
+    if(ownerLink) window.history.replaceState(null,'',location.pathname+location.search)
+  } catch {
+    $('loginError').textContent='Este navegador não permite lembrar o acesso.'
+  }
+}
+async function request(path,data) {
+  const headers={}
+  if(path!=='login') headers.Authorization='Bearer '+owner
+  if(data) headers['Content-Type']='application/json'
+  const res=await fetch(service+'/'+path,{method:data?'POST':'GET',headers,body:data?JSON.stringify(data):undefined,cache:'no-store',signal:AbortSignal.timeout(15000)})
+  const result=await res.json()
+  if(!res.ok){
+    const messages={403:'Código inválido. Confira os números e tente de novo.',429:'Muitas tentativas. Aguarde um minuto e tente novamente.',400:'Confira os dados informados.',409:result.error==='duplicate'?'Dupla já cadastrada. Atualize a lista.':'Confira se a dupla mudou ou tem pagamentos marcados. Atualize antes de tentar novamente.'}
+    throw Object.assign(new Error(messages[res.status]||'Serviço indisponível. Tente novamente.'),{status:res.status})
+  }
+  return result
+}
+function failure(error){
+  return error.status ? error.message : 'Sem confirmação do servidor. Verifique a conexão e toque em Atualizar.'
+}
+function gate(message=''){
+  active=false
+  dialog.close()
+  $('gate').hidden=false
+  $('workspace').hidden=true
+  $('bottom').hidden=true
+  $('prizes').disabled=true
+  $('loginError').textContent=message
+  $('pin').value=''
+  $('enter').disabled=false
+}
+function logout(){
+  owner=''
+  entries=[]
+  try{localStorage.removeItem(accessKey)}catch{gate('Não foi possível limpar o acesso salvo.');return}
+  gate()
+}
+function showWorkspace(){
+  active=true
+  $('gate').hidden=true
+  $('workspace').hidden=false
+  $('bottom').hidden=false
+  $('prizes').disabled=false
+  $('tools').hidden=!owner
+  render()
+}
 function onlinePanel(){
   $('online').hidden=!owner
-  if (!owner) return
-  $('toggle').textContent=accepting?'Encerrar':'Reabrir'
+  if(!owner) return
+  $('toggle').textContent=accepting?'Encerrar inscrições':'Reabrir inscrições'
   $('toggle').disabled=syncing
   $('sync').disabled=syncing
-  $('onlineLabel').textContent=accepting?'Inscrições online':'Inscrições encerradas'
+  $('onlineLabel').textContent=accepting?'Inscrições abertas':'Inscrições encerradas'
   if (!state.phases.length && syncing) $('go').disabled=true
 }
+async function retiredSlots(rows) {
+  // Só o cadastro original da vaga 6 saiu da lista enviada pelo organizador.
+  const old=state.teams.find(t=>t.id===6 && !t.remoteId)
+  if(!old || !state.excluded.includes(6) || state.phases.length || !rows.some(r=>r.seed) || rows.some(r=>sameTeam(old,r))) return []
+  const digest=await crypto.subtle.digest('SHA-256',new TextEncoder().encode(JSON.stringify(old.players)))
+  return Array.from(new Uint8Array(digest),byte=>byte.toString(16).padStart(2,'0')).join('')==='a009bf3ba8f431f646a5af1b9b1f8ef1160b7783c988c4c5e058cd886e98063d'?[6]:[]
+}
+async function applyEntries(data) {
+  if(!Array.isArray(data.entries)||typeof data.open!=='boolean') throw new Error('invalid')
+  entries=data.entries
+  accepting=data.open
+  const result=reconcileRoster(state,entries,await retiredSlots(entries))
+  if(result.changed && !save('Antes de sincronizar duplas')) return null
+  if(result.duplicates.length){
+    $('duplicates').hidden=false
+    $('duplicateText').textContent='Já na lista, sem repetir: '+result.duplicates.map(d=>names(d)).join(', ')+'.'
+  }
+  const stamp=new Date().toLocaleTimeString('pt-BR',{hour:'2-digit',minute:'2-digit'})
+  $('syncNote').textContent=result.added ? 'Novas duplas: '+result.added+'. Confira a lista.' : 'Atualizado às '+stamp+'.'
+  return result
+}
 async function sync(action='entries',drawNow=false){
-  if (!owner || state.phases.length || syncing || dialog.open) return
+  if(!owner || syncing || dialog.open) return
   syncing=true
   onlinePanel()
   let ready=false
-  try {
-    const response=await fetch(service+'/'+action,{
-      method:action==='entries'?'GET':'POST',
-      headers:{Authorization:'Bearer '+owner},cache:'no-store',
-      signal:AbortSignal.timeout(15000)
-    })
-    if(!response.ok) throw new Error(response.status===403?'Acesso inválido. Abra seu link de organizador.':'Falha ao consultar inscrições.')
-    const {entries,open}=await response.json()
-    if (!Array.isArray(entries) || typeof open!=='boolean') throw new Error('Resposta de inscrição inválida.')
-    accepting=open
-    if (dialog.open || state.phases.length) return
-    const old=state.importedThrough
-    const {added,duplicates}=importEntries(state,entries)
-    if(old!==state.importedThrough && !save('Antes de importar inscrições')) return
-    if(duplicates.length){
-      $('duplicates').hidden=false
-      $('duplicateText').textContent='Já na lista, sem repetir: '+duplicates.map(d=>names(d)).join(', ')+'.'
-    }
-    const stamp=new Date().toLocaleTimeString('pt-BR',{hour:'2-digit',minute:'2-digit'})
-    $('syncNote').textContent=added ? 'Incluídas agora: '+added+'. Confira a lista.' : 'Atualizado às '+stamp+'.'
-    ready=drawNow && !open && !added && !duplicates.length && state.teams.length>0 && state.teams.length%2===0
-    if (drawNow && (added || duplicates.length)) $('syncNote').textContent+=' Confira antes de sortear de novo.'
-  } catch(error) {
-    $('syncNote').textContent=error.message==='Acesso inválido. Abra seu link de organizador.'?error.message:'Sem sincronização. Verifique a conexão e toque em Atualizar antes de sortear.'
-  } finally {
+  try{
+    const data=await request(action,action==='entries'?null:{})
+    if(!owner || dialog.open) return
+    const change=await applyEntries(data)
+    if(!change) return
+    ready=drawNow && !accepting && !change.added && !change.duplicates.length && state.teams.length>0 && state.teams.length%2===0
+    if(drawNow && !ready) $('syncNote').textContent+=' Confira antes de sortear novamente.'
+  }catch(error){
+    if(error.status===403) gate('Acesso inválido. Entre com o código do organizador.')
+    else $('syncNote').textContent=failure(error)
+  }finally{
     syncing=false
-    if (!state.phases.length) $('go').disabled=!state.teams.length || state.teams.length%2!==0
+    if(!state.phases.length) $('go').disabled=!state.teams.length || state.teams.length%2!==0
     onlinePanel()
   }
-  if (ready) start()
+  if(ready) start()
+}
+async function enter(code) {
+  $('enter').disabled=true
+  $('enter').textContent='Entrando…'
+  $('loginError').textContent=''
+  try{
+    if(code) owner=(await request('login',{code})).token
+    const data=await request('entries')
+    try{ localStorage.setItem(accessKey,owner) }catch{ $('warning').textContent='O acesso não pôde ser salvo neste aparelho.' }
+    $('pin').value=''
+    showWorkspace()
+    await applyEntries(data)
+    onlinePanel()
+  }catch(error){
+    gate(failure(error))
+  }finally{
+    $('enter').textContent='Entrar'
+    $('enter').disabled=false
+  }
 }
 function setupOnline(){
-  if (!owner) return
+  if(localMode){showWorkspace();return}
+  gate()
+  $('login').onsubmit=event=>{
+    event.preventDefault()
+    const code=$('pin').value.replace(/\s/g,'')
+    if(!/^\d{10}$/.test(code)) {$('loginError').textContent='Digite os 10 números do código.';return}
+    enter(code)
+  }
   $('sync').onclick=()=>sync()
   $('toggle').onclick=()=>sync(accepting?'close':'open')
+  $('logout').onclick=logout
+  $('payments').onclick=showPayments
   $('dismiss').onclick=()=>{$('duplicates').hidden=true}
   const poll=()=>{
-    if (!document.hidden && !state.phases.length && !dialog.open && !syncing) sync()
+    if(active && !document.hidden && !state.phases.length && !dialog.open && !syncing) sync()
   }
   setInterval(poll,12000)
   document.addEventListener('visibilitychange',poll)
-  poll()
+  window.addEventListener('storage',e=>{if(e.key===accessKey&&!e.newValue){owner='';gate()}})
+  if(owner) enter()
 }
 
-render()
+function showPayments(){
+  openPanel('Pagamentos',`<div id="ledger"></div>
+    <div id="cashTools"><label><input id="pending" type="checkbox">Só pendentes</label><button id="refreshCash">Atualizar</button></div>
+    <p class="hint">R$ 25 por inscrição. Marque após conferir o Pix. Toque em Pago para corrigir.</p>
+    <div id="cashError" role="alert"></div><div id="cashRows"></div>`)
+  $('pending').onchange=renderPayments
+  $('refreshCash').onclick=refreshPayments
+  refreshPayments()
+}
+async function refreshPayments(){
+  if(paymentBusy) return
+  $('cashError').textContent='Carregando pagamentos…'
+  $('cashRows').replaceChildren()
+  $('ledger').replaceChildren()
+  paymentBusy=true
+  try{
+    const data=await request('entries')
+    if(!$('cashRows') || !dialog.open) return
+    if(!await applyEntries(data)) throw new Error('save')
+    $('cashError').textContent=''
+    renderPayments()
+  }catch(error){
+    if($('cashError')) $('cashError').textContent=failure(error)
+  }finally{
+    paymentBusy=false
+  }
+}
+function paymentRows(){
+  return state.teams.map(team=>{
+    const row=entries.find(t=>team.remoteId===t.id)||entries.find(t=>sameTeam(team,t))
+    return {team,row,remoteId:row?.id}
+  })
+}
+function renderPayments(){
+  const data=paymentRows()
+  const {paid,remaining}=paymentSummary(data,entries)
+  $('ledger').innerHTML='<span>Recebido · '+paid+'<b>'+money(paid*playerFee)+'</b></span><span>Falta receber · '+remaining+'<b>'+money(remaining*playerFee)+'</b></span>'
+  const pending=$('pending').checked
+  $('cashRows').innerHTML=data.map(({team,row},i)=>{
+    const people=team.players.map((p,j)=>{
+      const slot=row?.players.findIndex(s=>playerKey(s)===playerKey(p)) ?? j
+      const paid=!!row?.paid[slot]
+      if(pending && paid) return ''
+      return '<div class="payer"><span>'+esc(p)+'</span><button data-pos="'+i+'" data-slot="'+slot+'" aria-pressed="'+paid+'">'+(paid?'Pago':'Marcar pago')+'</button></div>'
+    }).join('')
+    if(!people) return ''
+    return '<h3>'+String(i+1).padStart(2,'0')+' · '+esc(team.title||names(team))+'</h3>'+people
+  }).join('') || (data.length?'<p>Todos os pagamentos foram registrados.</p>':'<p>Nenhuma dupla cadastrada.</p>')
+  for(const button of $('cashRows').querySelectorAll('button')) {
+    button.onclick=()=>setPayment(data[Number(button.dataset.pos)],Number(button.dataset.slot),button.getAttribute('aria-pressed')!=='true',button)
+  }
+}
+async function setPayment({team,row},slot,paid,button){
+  if(paymentBusy) return
+  const alertBox=$('cashError')
+  if(slot<0){alertBox.textContent='O nome mudou. Confira a dupla antes de marcar.';return}
+  alertBox.textContent=''
+  button.disabled=true
+  button.textContent='Salvando…'
+  paymentBusy=true
+  try {
+    if(!row) {
+      const created=await request('manage',{players:team.players,title:team.title})
+      row={...team,id:created.id,paid:[false,false]}
+      team.remoteId=created.id
+      entries.push(row)
+      if(!save()) throw new Error('save')
+    }
+    const result=await request('payment',{id:row.id,players:row.players,slot,paid})
+    row.paid=result.paid
+  }catch(error){
+    alertBox.textContent=failure(error)
+    alertBox.scrollIntoView({block:'nearest'})
+  }finally{
+    paymentBusy=false
+    if(alertBox===$('cashError')) renderPayments()
+  }
+}
+
+
 setupOnline()
 
 </script>
