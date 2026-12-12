@@ -369,7 +369,7 @@ function draw(teams, groups, random = Math.random, allowConflict = false) {
   }
   const byId = new Map(teams.map(t => [t.id,t]))
   const shared = (a,b) => commonPlayers(byId.get(a),byId.get(b)).length > 0
-  const allowed = (a,b) => !shared(a,b) && !groups.some(group => group.includes(a) && group.includes(b))
+  const allowed = (a,b) => (allowConflict || !shared(a,b)) && !groups.some(group => group.includes(a) && group.includes(b))
   const failed = new Set()
   function match(left) {
     if (!left.length) return []
@@ -384,11 +384,7 @@ function draw(teams, groups, random = Math.random, allowConflict = false) {
     failed.add(key)
     return null
   }
-  let games = match(ids)
-  if (!games && allowConflict) {
-    games = []
-    for (let i=0; i<ids.length; i+=2) games.push([ids[i],ids[i+1]])
-  }
+  const games = match(ids)
   if (!games) return {error:"impossible"}
   const rounds = []
   for (const game of games) {
@@ -409,20 +405,49 @@ function qualifiers(phase) {
   return ids
 }
 
-function advance(teams, phases, random = Math.random) {
+function startDraw(teams, manual, excluded, exception = false, random = Math.random) {
+  if (!teams.length) return {error:'empty'}
+  if (teams.length%2) return {error:'odd'}
+  return drawStage(teams,[],random,excluded,exception,manual)
+}
+
+function advance(teams, phases, random = Math.random, excluded = [], exception = false) {
   const ids = qualifiers(phases.at(-1))
   if (!ids) return {error:'pending'}
   if (ids.length === 1) return {error:"finished"}
-  let bye = null
-  if (ids.length % 2) {
-    const counts = ids.map(id => phases.filter(phase => phase.bye === id).length)
-    const lowest = Math.min(...counts)
-    const eligible = ids.filter((id,i) => counts[i] === lowest)
-    bye = eligible[Math.floor(random() * eligible.length)]
+  const active = teams.filter(team => ids.includes(team.id))
+  return drawStage(active,phases,random,excluded,exception)
+}
+
+function drawStage(active, phases, random, excluded, exception, manual = []) {
+  const ids = active.map(team => team.id)
+  const entries = new Map()
+  for (const team of active) {
+    for (const name of team.players.map(playerKey)) {
+      if (!entries.has(name)) entries.set(name,[])
+      entries.get(name).push(team.id)
+    }
   }
-  const active = teams.filter(t => ids.includes(t.id) && t.id !== bye)
-  const next = draw(active, [], random, true)
-  return {...next, bye, winners:{}}
+  const restricted = ids.filter(id => excluded.includes(id))
+  // A contagem da semifinal inclui a dupla que poderá folgar.
+  const groups = exception || ids.length===2 ? [] :
+    [restricted,...entries.values()].filter(group => group.length===2 || (group.length>2 && ids.length>4))
+  groups.push(...manual)
+  const choices = ids.length%2 ? ids : [null]
+  const options = []
+  const canShare = exception || ids.length<=4
+  for (const allowConflict of canShare ? [false,true] : [false]) {
+    for (const bye of choices) {
+      const next = draw(active.filter(t => t.id!==bye),groups,random,allowConflict)
+      if (!next.error) options.push({...next,bye,winners:{}})
+    }
+    if (options.length) break
+  }
+  if (!options.length) return {error:'restricted'}
+  const counts = options.map(option => phases.filter(phase => phase.bye===option.bye).length)
+  const lowest = Math.min(...counts)
+  const eligible = options.filter((option,i) => counts[i]===lowest)
+  return eligible[Math.floor(random()*eligible.length)]
 }
 
 function podium(phase) {
@@ -453,7 +478,7 @@ function loadRoster(hash) {
   const teams = pairs.map((players,i) => ({players,id:i+1,title:''}))
   return {teams,excluded,groups:[],phases:[]}
 }
-if (typeof module !== 'undefined') module.exports = {loadRoster,draw,advance,podium,commonPlayers}
+if (typeof module !== 'undefined') module.exports = {startDraw,loadRoster,draw,advance,podium,commonPlayers}
 
 if (window.self !== window.top) document.body.classList.add("embedded")
 const $ = id => document.getElementById(id)
@@ -574,7 +599,7 @@ function editTeam(team) {
 function rules() {
   openPanel('Bloqueios da 1ª fase',`<p>Duplas do mesmo grupo não se enfrentam. Para bloquear só um confronto, crie um grupo com as duas duplas.</p>
     <div class="panel" id="list">${state.groups.map(g=>`<button class="row"><span class="name">${esc(g.name)}<small>${g.ids.length} ${g.ids.length===1?'dupla':'duplas'}</small></span>${icon('pen')}</button>`).join('')}</div>
-    <p>Jogos com um jogador em comum ficam em rodadas diferentes. Depois da primeira fase, o app avisa se a mesma pessoa estiver dos dois lados.</p>
+    <p>Jogos com um jogador em comum ficam em rodadas diferentes. O app separa as duplas de cada jogador até a final. Se ele estiver em três ou mais duplas na semifinal, elas podem se enfrentar. Se alguém estiver dos dois lados, decidam o resultado na mesa.</p>
     <button class="outline full" id="newGroup">${icon('plus')}Novo grupo</button>`)
   Array.from($('list').children).forEach((btn,i)=>btn.onclick=()=>editGroup(state.groups[i]))
   $('newGroup').onclick=()=>editGroup()
@@ -629,10 +654,14 @@ function render() {
   $('go').disabled=!n || n%2!==0
   if (!n) notice('Adicione pelo menos duas duplas.')
   if (n%2) notice('Total ímpar. Adicione mais uma dupla para sortear.')
-  $('go').onclick=start
+  $('go').onclick=()=>start()
 }
-function start() {
-  const result=draw(state.teams,[state.excluded,...state.groups.map(g=>g.ids)])
+function pauseDraw(retry) {
+  confirmAction('Sorteio pausado','Não há confrontos compatíveis com todas as regras. Você pode cancelar ou abrir uma exceção só nesta fase. Um jogador poderá ficar dos dois lados.','Abrir exceção',()=>retry(true))
+}
+function start(exception=false) {
+  const result=startDraw(state.teams,state.groups.map(g=>g.ids),state.excluded,exception)
+  if (result.error==='restricted' && !exception) return pauseDraw(start)
   if (result.error) {
     notice('Não há confrontos válidos para todos. Confira os grupos e os nomes repetidos ou inscreva mais duplas.')
     return
@@ -645,8 +674,9 @@ function refreshStage() {
   $('results').focus({preventScroll:true})
   window.scrollTo(0,0)
 }
-function nextStage() {
-  const next=advance(state.teams,state.phases)
+function nextStage(exception=false) {
+  const next=advance(state.teams,state.phases,Math.random,state.excluded,exception)
+  if (next.error==='restricted' && !exception) return pauseDraw(nextStage)
   if (next.error) return notice('Confira os resultados antes de avançar.')
   state.phases.push(next)
   refreshStage()
@@ -766,7 +796,7 @@ function showResult(phase) {
     go.onclick=()=>copyResults(text,go)
   } else if (qualified) {
     go.innerHTML=icon('shuffle')+(qualified.length===2?'Abrir final':'Sortear próxima fase')
-    go.onclick=nextStage
+    go.onclick=()=>nextStage()
   } else {
     go.textContent=done+' de '+total+' '+(total===1?'jogo decidido':'jogos decididos')
     go.onclick=null
