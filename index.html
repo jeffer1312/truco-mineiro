@@ -489,6 +489,11 @@ function startDraw(teams, manual, excluded, exception = false, random = Math.ran
 function advance(teams, phases, random = Math.random, excluded = [], exception = false) {
   const ids = qualifiers(phases.at(-1))
   if (!ids) return {error:'pending'}
+  if (phases.at(-1).repechage) ids.push(...qualifiers(phases[0]))
+  if (phases.at(-1).lastChance) {
+    const previous=phases.at(-2)
+    ids.push(...qualifiers(phases[0]),...qualifiers(previous).filter(id=>id!==previous.bye))
+  }
   if (ids.length === 1) return {error:"finished"}
   const active = teams.filter(team => ids.includes(team.id))
   return drawStage(active,phases,random,excluded,exception)
@@ -515,6 +520,7 @@ function drawStage(active, phases, random, excluded, exception, manual = []) {
 }
 
 function podium(phase) {
+  if (phase.lastChance) return null
   const winners = qualifiers(phase)
   if (winners?.length !== 1) return null
   const [champion] = winners
@@ -592,7 +598,32 @@ function redraw(state,random=Math.random) {
   }
   return {error:'unchanged'}
 }
-if (typeof module !== 'undefined') module.exports = {reconcileRoster,paymentSummary,redraw,startDraw,loadRoster,draw,advance,podium,commonPlayers}
+function losers(phase) {
+  return phase.rounds.flat().map(([a,b])=>phase.winners[a]===a?b:a)
+}
+
+function repechage(teams,first,excluded=[],exception=false,random=Math.random) {
+  if (!qualifiers(first)) return {error:'pending'}
+  const ids=losers(first)
+  if (teams.length!==10 || ids.length!==5 || first.bye!=null) return {error:'invalid'}
+  const result=drawStage(teams.filter(t=>ids.includes(t.id)),[first],random,excluded,exception)
+  if (result.error) return result
+  return {...result,repechage:true}
+}
+function lastChance(teams,stage,excluded=[],exception=false,random=Math.random,choice=null) {
+  if (!stage.repechage || stage.bye==null || !qualifiers(stage)) return {error:'pending'}
+  const waiting=teams.find(t=>t.id===stage.bye)
+  const candidates=losers(stage)
+  if (choice!=null && !candidates.includes(choice)) return {error:"invalid"}
+  const opponents=teams.filter(t=>candidates.includes(t.id) && (choice==null || choice===t.id))
+  const distinct=opponents.filter(t=>!commonPlayers(waiting,t).length)
+  const valid=distinct.filter(t=>!excluded.includes(waiting.id) || !excluded.includes(t.id))
+  const pool=exception ? (distinct.length ? distinct : opponents) : valid
+  if (!pool.length) return {error:'restricted'}
+  const opponent=pool[Math.floor(random()*pool.length)]
+  return {rounds:[[[waiting.id,opponent.id]]],winners:{},lastChance:true}
+}
+if (typeof module !== 'undefined') module.exports = {lastChance,repechage,reconcileRoster,paymentSummary,redraw,startDraw,loadRoster,draw,advance,podium,commonPlayers}
 
 function sameTeam(team,row) {
   const names=row.players.map(playerKey)
@@ -933,6 +964,33 @@ function refreshStage(reason) {
   $('results').focus({preventScroll:true})
   window.scrollTo(0,0)
 }
+function startRepechage(exception=false) {
+  const stage=repechage(state.teams,state.phases[0],state.excluded,exception)
+  if (stage.error==='restricted' && !exception) return pauseDraw(startRepechage)
+  if (stage.error) return notice('Confira os cinco resultados antes da repescagem.')
+  state.phases.push(stage)
+  refreshStage('Antes da repescagem')
+}
+function decideLastSpot(stage) {
+  const waiting=label(teamById(stage.bye))
+  const choices=losers(stage)
+  openPanel('8ª vaga nas quartas',`<p><b>${esc(waiting)}</b> ficou aguardando. Para disputar o jogo 8, sorteie ou escolha uma das duplas que perderam os jogos 6 e 7.</p>
+    <button class="primary" id="randomLast">${icon('shuffle')}Sortear adversária</button>
+    <h3>Escolher adversária</h3>
+    <div class="panel" id="chooseLast">${choices.map(id=>'<button class="row"><span class="name">'+teamHtml(teamById(id))+'</span>'+icon('arrow')+'</button>').join('')}</div>
+    <button class="full" id="freePass">Classificar sem jogar</button>`)
+  function play(choice,exception=false) {
+    dialog.close()
+    const next=lastChance(state.teams,stage,state.excluded,exception,Math.random,choice)
+    if (next.error==='restricted' && !exception) return pauseDraw(()=>play(choice,true))
+    if (next.error) return notice('Confira os resultados da repescagem.')
+    state.phases.push(next)
+    refreshStage('Antes do jogo 8')
+  }
+  $('randomLast').onclick=()=>play(null)
+  Array.from($('chooseLast').children).forEach((button,i)=>button.onclick=()=>play(choices[i]))
+  $('freePass').onclick=()=>confirmAction('Classificar sem jogar?',waiting+' entra nas quartas sem disputar o jogo 8.','Sortear quartas',()=>nextStage())
+}
 function nextStage(exception=false) {
   const next=advance(state.teams,state.phases,Math.random,state.excluded,exception)
   if (next.error==='restricted' && !exception) return pauseDraw(nextStage)
@@ -948,6 +1006,8 @@ function stageName(size,index) {
   return (index+1)+'ª fase'
 }
 function titleFor(phase,index) {
+  if (phase.lastChance) return "Última vaga"
+  if (phase.repechage) return "Repescagem"
   const size=phase.rounds.flat(2).length + Number(phase.bye!=null)
   return stageName(size,index)
 }
@@ -959,7 +1019,7 @@ function phaseHistory() {
       return '<div class="record"><b>'+esc(label(teamById(winner)))+'</b> venceu '+esc(label(teamById(loser)))+
         '<button data-correction="'+i+'" data-first="'+a+'" data-other="'+loser+'">'+icon('pen')+'Corrigir resultado</button></div>'
     }).join('')
-    const bye=phase.bye!=null?'<div class="record">Folga · '+esc(label(teamById(phase.bye)))+'</div>':''
+    const bye=phase.bye!=null?'<div class="record">'+(phase.repechage && state.phases[i+1]?.lastChance?'Aguardou o jogo 8':'Folga')+' · '+esc(label(teamById(phase.bye)))+'</div>':''
     return '<details><summary>'+titleFor(phase,i)+'</summary>'+bye+games+'</details>'
   }).join('')
 }
@@ -992,6 +1052,7 @@ function showResult(phase) {
   const {rounds,winners,bye}=phase
   const index=state.phases.length-1
   const title=titleFor(phase,index)
+  const firstTen=index===0 && state.teams.length===10 && rounds.flat().length===5
   const qualified=qualifiers(phase)
   const result=podium(phase)
   const total=rounds.flat().length
@@ -1001,8 +1062,19 @@ function showResult(phase) {
   let html=result?podiumHtml(result,text):''
   html+='<div class="heading"><h2>'+title+'</h2><button class="neutral" id="copy">'+icon('copy')+'Copiar</button></div>'
   html+='<p>'+(qualified?'Toque em uma dupla para corrigir o resultado.':'Toque na vencedora. Para corrigir, toque na outra dupla.')+' '+note+'</p>'
+  if (firstTen) {
+    const info='As 5 vencedoras vão às quartas. As 5 perdedoras disputam as 3 vagas restantes na repescagem.'
+    html+='<div class="bye"><strong>Repescagem</strong> · '+info+'</div>'
+    text.push(info)
+  }
   if (note) text.push(note)
-  if (bye!=null) {
+  if (phase.repechage) {
+    const waiting='Aguarda o jogo 8: '+label(teamById(bye))
+    html+='<div class="bye"><strong>'+esc(waiting)+'</strong><br>As vencedoras dos jogos 6 e 7 vão às quartas. Depois, defina a última vaga.</div>'
+    text.push(waiting)
+  } else if (phase.lastChance) {
+    html+='<div class="bye">Quem vencer o jogo 8 completa as quartas de final.</div>'
+  } else if (bye!=null) {
     text.push('Folga · '+label(teamById(bye))+' passa direto')
     html+='<div class="bye"><strong>Folga</strong> · '+esc(label(teamById(bye)))+' passa direto pra próxima fase.</div>'
   }
@@ -1023,7 +1095,7 @@ function showResult(phase) {
           <span>${teamHtml(t)}</span>${won?'<b>✓ Vitória</b>':''}</button>`
       }
       position++
-      const number=phase.numbers?.[a] ?? position
+      const number=(phase.numbers?.[a] ?? position)+(phase.repechage?5:phase.lastChance?7:0)
       text.push('Jogo '+number+' · '+label(l)+' × '+label(r))
       if (winner!=null) text.push('✓ '+label(teamById(winner)))
       else if (conflict) text.push(conflict)
@@ -1075,6 +1147,15 @@ function showResult(phase) {
   if (result) {
     go.innerHTML=icon('copy')+'Copiar resultado final'
     go.onclick=()=>copyResults(text,go)
+  } else if (qualified && firstTen) {
+    go.innerHTML=icon('shuffle')+'Sortear repescagem'
+    go.onclick=()=>startRepechage()
+  } else if (qualified && phase.repechage) {
+    go.innerHTML=icon('shuffle')+'Definir jogo 8'
+    go.onclick=()=>decideLastSpot(phase)
+  } else if (qualified && phase.lastChance) {
+    go.innerHTML=icon('shuffle')+'Sortear quartas de final'
+    go.onclick=()=>nextStage()
   } else if (qualified) {
     go.innerHTML=icon('shuffle')+(qualified.length===2?'Abrir final':'Sortear próxima fase')
     go.onclick=()=>nextStage()
