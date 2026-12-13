@@ -879,7 +879,14 @@ function quarterGames(first,playoff) {
   const [seven]=first.playoff.pair
   const eight=playoff?.rounds.flat().find(pair=>!pair.includes(seven))
   const winners=[playoff ? playoff.winners[seven] : first.playoff.winner,eight && playoff.winners[eight[0]]]
+  if(first.quarters.playoffDecider) return [...first.quarters.pairs,winners.map(id=>id??null)]
   return first.quarters.pairs.map(([a,b],i)=>[a,b??winners[i-2]??null])
+}
+
+function clearDependentQuarter(plan,fixed,game,sevenWinner=fixed.winner){
+  const position=game===fixed.pair[0]?2:3
+  const key=plan.playoffDecider ? sevenWinner : plan.pairs[position][0]
+  if(key!=null) delete plan.winners[key]
 }
 
 function recordWinner(state,index,game,winner) {
@@ -891,8 +898,7 @@ function recordWinner(state,index,game,winner) {
     else plan.winners[game]=winner
   }
   if(plan && phase.repechage && phase.winners[game]!=null){
-    const position=game===fixed.pair[0]?2:3
-    delete plan.winners[plan.pairs[position][0]]
+    clearDependentQuarter(plan,fixed,game,phase.winners[fixed.pair[0]])
   }
   if(plan && index===0) delete state.phases[0].quarters
   if(fixed && phase.fixedGame && game===fixed.pair[0]) fixed.winner=winner
@@ -1505,7 +1511,7 @@ function markPlayoff(match,id){
   const previous=match.winner
   const apply=()=>{
     const plan=state.phases[0].quarters
-    if(plan && previous!=null) delete plan.winners[plan.pairs[2][0]]
+    if(plan && previous!=null) clearDependentQuarter(plan,match,match.pair[0])
     match.winner=previous===id?null:id
     save('Antes do resultado do jogo 7')
   }
@@ -1521,14 +1527,14 @@ function quarterPreview(first,phase,text){
   if(passed.length) html+='<div class="bye"><strong>Na semifinal</strong><br>'+passed.map(esc).join('<br>')+'</div>'
   html+='<p style="margin-top:10px">Toque na vencedora. Jogos com o mesmo jogador devem acontecer em horários diferentes.</p><div class="panel matches">'
   pairs.forEach(([a,b],i)=>{
-    const waiting='Vencedores do jogo '+(i+5)
-    const side=id=>{
-      if(id==null) return '<span class="side">'+waiting+'</span>'
+    const waiting=side=>'Vencedores do jogo '+(side===0?7:i+5)
+    const side=(id,position)=>{
+      if(id==null) return '<span class="side">'+waiting(position)+'</span>'
       const won=winners[a]===id
-      return `<button class="side" data-quarter="${a}" data-pick="${id}" aria-pressed="${won}" ${b==null?'disabled':''}><span>${teamHtml(teamById(id))}</span>${won?'<b>✓ Vitória</b>':''}</button>`
+      return `<button class="side" data-quarter="${a}" data-pick="${id}" aria-pressed="${won}" ${a==null||b==null?'disabled':''}><span>${teamHtml(teamById(id))}</span>${won?'<b>✓ Vitória</b>':''}</button>`
     }
-    html+='<div class="game"><small>Quartas · '+(i+1)+'</small>'+side(a)+'<i>×</i>'+side(b)+'</div>'
-    text.push((i+1)+'. '+label(teamById(a))+' × '+(b==null?waiting:label(teamById(b))))
+    html+='<div class="game"><small>Quartas · '+(i+1)+'</small>'+side(a,0)+'<i>×</i>'+side(b,1)+'</div>'
+    text.push((i+1)+'. '+(a==null?waiting(0):label(teamById(a)))+' × '+(b==null?waiting(1):label(teamById(b))))
     if(winners[a]!=null) text.push('✓ '+label(teamById(winners[a])))
   })
   return html+'</div><h3>'+esc(titleFor(phase,state.phases.indexOf(phase)))+'</h3>'
