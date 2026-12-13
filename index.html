@@ -342,6 +342,9 @@ button,.navlink{-webkit-tap-highlight-color:transparent;-webkit-user-select:none
 .awaiting strong{font-size:14px;color:#28634b}
 .awaiting div{margin-top:4px;font-weight:700;font-size:16px}
 #fitTeams{margin:0 0 16px;min-height:46px;font-size:16px}
+#cloudBar{display:flex;align-items:center;justify-content:space-between;gap:6px;padding:0 12px;margin:0 0 12px;border-radius:12px;background:#e1eee2;color:var(--green);font-size:14px;font-weight:700}
+#cloudBar.attention{background:#fff0cd;color:#7b3a05}
+#cloudButton{text-decoration:underline}
 #tools{display:flex;gap:8px;align-items:center;justify-content:space-between;margin:0 0 12px}
 #tools a,#tools button{font-size:14px;font-weight:bold;color:var(--green);min-height:44px;display:inline-flex;align-items:center;gap:6px}
 #tools #payments{background:var(--green);color:#fff;padding:0 13px;border-radius:12px}
@@ -410,6 +413,7 @@ button,.navlink{-webkit-tap-highlight-color:transparent;-webkit-user-select:none
   <button id="payments">Pagamentos</button>
   <button id="logout">Sair</button>
  </nav>
+ <div id="cloudBar" hidden><span id="cloudLabel" role="status">Conectando…</span><button id="cloudButton">Sincronizar</button></div>
  <div id="warning" role="status"></div>
  <div id="drawRoster" hidden></div>
  <button id="fitTeams" hidden></button>
@@ -917,8 +921,7 @@ window.addEventListener('hashchange',()=>{
 function save(reason) {
   try {
     if (blocked) throw new Error('blocked')
-    committed=commitState(localStorage,key,committed,state,reason,Date.now())
-    lastGood=JSON.stringify(state)
+    localCopy(reason)
     $('warning').textContent=''
   } catch (error) {
     state=JSON.parse(lastGood)
@@ -930,6 +933,7 @@ function save(reason) {
     return false
   }
   render()
+  queueGame()
   return true
 }
 function showCopies() {
@@ -1572,6 +1576,202 @@ $('add').innerHTML=icon('plus')+'Adicionar'
 $('add').onclick=()=>editTeam()
 $('rules').innerHTML=icon('lock')+'Configurar sorteio'
 $('rules').onclick=rules
+function equalGame(a,b) {
+  if (!a || !b) return a===b
+  if (!a.phases.length && !b.phases.length) return true
+  return JSON.stringify(a)===JSON.stringify(b)
+}
+function syncDecision(local,base,remote) {
+  if(base && remote.version<base.version) return 'conflict'
+  if(!remote.version) return local.phases.length?'upload':'idle'
+  if(equalGame(local,remote.game)) return 'same'
+  if(!base) return local.phases.length?'conflict':'download'
+  if(equalGame(local,base.game)) return 'download'
+  return base.version===remote.version?'upload':'conflict'
+}
+if(typeof module!=='undefined') module.exports={syncDecision,combineOpening}
+function combineOpening(local,online) {
+  if(local.phases.length!==1 || online.phases.length!==1) return null
+  const localGames=local.phases[0].rounds.flat()
+  if(![5,6].includes(localGames.length) || online.phases[0].rounds.flat().length!==6 || online.teams.length!==12) return null
+  const result=structuredClone(online)
+  const first=result.phases[0]
+  const map=new Map()
+  for(const t of local.teams) {
+    const match=online.teams.find(x=>t.remoteId!=null ? x.remoteId===t.remoteId : JSON.stringify(t.players)===JSON.stringify(x.players))
+    if(!match) return null
+    map.set(t.id,match.id)
+  }
+  if(new Set(map.values()).size!==local.teams.length) return null
+  const games=first.rounds.flat()
+  let changed=0
+  for(const [a,b] of local.phases[0].rounds.flat()){
+    const game=games.find(g=>g.includes(map.get(a)) && g.includes(map.get(b)))
+    const localWinner=local.phases[0].winners[a]
+    if(!game){
+      if(localWinner!=null || localGames.length!==5 || ++changed>1) return null
+      continue
+    }
+    if(localWinner==null) continue
+    const winner=map.get(localWinner)
+    if(!game.includes(winner) || (first.winners[game[0]]!=null && first.winners[game[0]]!==winner)) return null
+    first.winners[game[0]]=winner
+  }
+  return result
+}
+
+const versionKey=key+'-cloud'
+let base=null
+let cloudBusy=false
+let needsPush=false
+let conflict=null
+let cloudReady=false
+let cloudError=''
+let cloudSession=0
+
+function gameStatus(){
+  $('cloudBar').hidden=localMode
+  if(localMode) return
+  const waiting=needsPush || (state.phases.length && !base)
+  $('cloudLabel').textContent=conflict?'Há dois torneios diferentes':cloudError||
+    (cloudBusy && waiting?'Salvando jogos…':waiting?'Só neste navegador':base?.game.phases.length?'✓ Salvo online':cloudReady?'✓ Online':'Conectando…')
+  $('cloudButton').textContent=conflict?'Conferir':cloudError?'Tentar de novo':'Sincronizar'
+  $('cloudButton').disabled=cloudBusy
+  $('cloudBar').classList.toggle('attention',!!(conflict||cloudError))
+  if(!state.phases.length && !cloudReady) $('go').disabled=true
+}
+function rememberVersion(remote){
+  if(localStorage.getItem(key)!==committed) throw new Error('stale')
+  localStorage.setItem(versionKey,JSON.stringify(remote))
+  base=remote
+}
+function localCopy(reason){
+  committed=commitState(localStorage,key,committed,state,reason,Date.now())
+  lastGood=JSON.stringify(state)
+}
+function useCloud(remote,game=remote.game){
+  const previous=state
+  state=structuredClone(game)
+  try {
+    localCopy('Antes de receber jogos online')
+  } catch(error){
+    state=previous
+    throw error
+  }
+  rememberVersion(remote)
+  needsPush=!equalGame(game,remote.game)
+  render()
+}
+function reviewGames(){
+  const other=conflict
+  if(!other?.game) return
+  const summary=game=>game.phases.length+' fase(s), '+game.phases.reduce((n,p)=>n+Object.keys(p.winners).length,0)+' vitória(s)'
+  const list=game=>{
+    const phase=game.phases.at(-1)
+    if(!phase) return '<small>Sem jogos</small>'
+    const name=id=>esc(label(game.teams.find(t=>t.id===id)))
+    return phase.rounds.flat().map(([a,b])=>'<small>'+name(a)+(phase.winners[a]===a?' ✓':'')+' × '+name(b)+(phase.winners[a]===b?' ✓':'')+'</small>').join('')
+  }
+  openPanel('Qual chave manter?',`<p>Este aparelho tem ${summary(state)}. A versão online tem ${summary(other.game)}. A troca guarda uma cópia local.</p>
+    <details><summary>Conferir online</summary>${list(other.game)}</details><details><summary>Conferir aparelho</summary>${list(state)}</details>
+    <button class="outline full" id="takeRemote">Usar a versão online</button>
+    <button class="full" id="takePhone">Enviar a deste aparelho</button>`)
+  $('takeRemote').onclick=()=>{
+    dialog.close()
+    if(conflict!==other) return
+    try{useCloud(other);conflict=null;cloudError='';cloudReady=true}
+    catch{cloudError='Não foi possível salvar neste aparelho'}
+    gameStatus()
+  }
+  $('takePhone').onclick=()=>confirmAction('Substituir a versão online?','Os outros aparelhos vão receber os resultados deste navegador.','Enviar',()=>{
+    if(conflict!==other) return
+    try{
+      localCopy('Antes de enviar a versão local')
+      rememberVersion(other)
+      conflict=null
+      needsPush=true
+      syncGame()
+    } catch{cloudError='Não foi possível salvar neste aparelho';gameStatus()}
+  })
+}
+function queueGame(){
+  if(localMode || !active || !owner || (!state.phases.length && !base?.game.phases.length && !cloudBusy)) return
+  needsPush=true
+  gameStatus()
+  if(!cloudBusy && !conflict) syncGame()
+}
+async function syncGame(){
+  if(localMode || !owner || cloudBusy || conflict || blocked) return
+  const session=cloudSession
+  cloudBusy=true
+  gameStatus()
+  try {
+    if(!cloudReady || !needsPush || !base){
+      const remote=await request('game')
+      if(session!==cloudSession || !owner) return
+      if(dialog.open && !needsPush) return
+      const decision=syncDecision(state,base,remote)
+      if(decision==='conflict'){
+        const combined=!base && remote.game && combineOpening(state,remote.game)
+        if(!combined){
+          conflict=remote
+          return
+        }
+        useCloud(remote,combined)
+      }
+      if(decision==='download') useCloud(remote)
+      if(decision==='same') {
+        if(base?.version!==remote.version) rememberVersion(remote)
+        needsPush=false
+      }
+      if(decision==='upload'){
+        if(!base && committed && !backups().some(c=>c.reason==='Antes do primeiro envio online')) localCopy('Antes do primeiro envio online')
+        needsPush=true
+      }
+      cloudReady=true
+    }
+    while(needsPush && session===cloudSession && owner){
+      if(localStorage.getItem(key)!==committed) throw new Error('stale')
+      const game=JSON.parse(lastGood)
+      const version=base?.version||0
+      const receipt=await request('game',{version,game})
+      if(session!==cloudSession || !owner) return
+      if(receipt.version!==version+1) throw new Error('receipt')
+      rememberVersion({version:receipt.version,game})
+      needsPush=!equalGame(game,state)
+    }
+    cloudError=''
+  }catch(error){
+    if(session!==cloudSession) return
+    cloudReady=false
+    cloudError=error.status===409?'Outra versão online. Confira.':error.message==='stale'?'Outra aba mudou. Recarregue.':'Sem sincronização. Cópia local.'
+    if(error.status===409){
+      try{
+        const remote=await request('game')
+        if(session===cloudSession) conflict=remote
+      }catch{cloudError='Sem conexão. Tente novamente.'}
+    }
+  }finally{
+    if(session===cloudSession){
+      cloudBusy=false
+      if(cloudReady && !state.phases.length && !syncing) $('go').disabled=!state.teams.length || (state.teams.length%2!==0 && state.teams.length!==11)
+      gameStatus()
+      if(conflict && !dialog.open && active) reviewGames()
+    }
+  }
+}
+function beginCloud(){
+  cloudSession++
+  cloudReady=false
+  needsPush=false
+  cloudBusy=false
+  cloudError=''
+  conflict=null
+  try{base=JSON.parse(localStorage.getItem(versionKey)||'null')}catch{base=null}
+  return syncGame()
+}
+$('cloudButton').onclick=()=>conflict?reviewGames():syncGame()
+
 const service='https://truco-inscricao-1212.jeffer1312.workers.dev'
 const accessKey=key+'-registrations'
 const fragment=new URLSearchParams(location.hash.slice(1))
@@ -1609,6 +1809,7 @@ function failure(error){
 }
 function gate(message=''){
   active=false
+  cloudSession++
   dialog.close()
   $('gate').hidden=false
   $('workspace').hidden=true
@@ -1699,9 +1900,12 @@ async function enter(code) {
     try{ localStorage.setItem(accessKey,owner) }catch{ $('warning').textContent='O acesso não pôde ser salvo neste aparelho.' }
     $('pin').value=''
     await applyEntries(data)
+    await beginCloud()
     showWorkspace()
     onlinePanel()
-    requestedOpening()
+    gameStatus()
+    if(conflict) reviewGames()
+    else requestedOpening()
   }catch(error){
     gate(failure(error))
   }finally{
@@ -1724,8 +1928,10 @@ function setupOnline(){
   $('payments').onclick=showPayments
   $('dismiss').onclick=()=>{$('duplicates').hidden=true}
   const poll=()=>{
+    if(!active || document.hidden || dialog.open || syncing || cloudBusy || conflict) return
+    syncGame()
     const awaiting=state.phases[0]?.rounds.flat().length===5 && entries.length<12
-    if(active && !document.hidden && (!state.phases.length || awaiting) && !dialog.open && !syncing) sync()
+    if(!state.phases.length || awaiting) sync()
   }
   setInterval(poll,12000)
   document.addEventListener('visibilitychange',poll)
