@@ -337,6 +337,10 @@ button,.navlink{-webkit-tap-highlight-color:transparent;-webkit-user-select:none
 #login{padding:22px}
 #login p,.hint{color:var(--muted);font-size:15px;margin:10px 0 18px}
 #pin{font-size:21px;letter-spacing:.15em}
+#drawRoster{margin:0 0 10px}
+#drawRoster .awaiting{border-radius:13px;background:#e0efe4;padding:12px 14px;margin-bottom:9px;overflow-wrap:anywhere}
+.awaiting strong{font-size:14px;color:#28634b}
+.awaiting div{margin-top:4px;font-weight:700;font-size:16px}
 #fitTeams{margin:0 0 16px;min-height:46px;font-size:16px}
 #tools{display:flex;gap:8px;align-items:center;justify-content:space-between;margin:0 0 12px}
 #tools a,#tools button{font-size:14px;font-weight:bold;color:var(--green);min-height:44px;display:inline-flex;align-items:center;gap:6px}
@@ -407,6 +411,7 @@ button,.navlink{-webkit-tap-highlight-color:transparent;-webkit-user-select:none
   <button id="logout">Sair</button>
  </nav>
  <div id="warning" role="status"></div>
+ <div id="drawRoster" hidden></div>
  <button id="fitTeams" hidden></button>
  <section id="registration">
   <div class="panel" id="online" hidden><strong id="onlineLabel">Inscrições online</strong><small id="syncNote" role="status">Consultando inscrições…</small><div class="flex"><button id="sync">Atualizar</button><button id="toggle">Encerrar</button></div><div id="duplicates" hidden><span id="duplicateText" role="alert"></span> <button id="dismiss">OK</button></div></div>
@@ -684,7 +689,7 @@ function openingStatus(state,onlineCount) {
   if(games===5 && state.teams.length===12) return 'split'
   return 'sync'
 }
-if (typeof module !== 'undefined') module.exports = {openingStatus,splitOpening,editRepechage,lastChance,repechage,reconcileRoster,paymentSummary,redraw,startDraw,loadRoster,draw,advance,podium,commonPlayers}
+if (typeof module !== 'undefined') module.exports = {registrationRows,openingStatus,splitOpening,editRepechage,lastChance,repechage,reconcileRoster,paymentSummary,redraw,startDraw,loadRoster,draw,advance,podium,commonPlayers}
 
 function sameTeam(team,row) {
   const names=row.players.map(playerKey)
@@ -784,6 +789,20 @@ function splitOpening(state,key) {
   return {...first,rounds:schedule(teams,batches,first.winners),numbers}
 }
 
+function registrationRows(state,entries) {
+  const linked=new Set()
+  const assigned=new Set(state.phases.flatMap(p=>p.rounds.flat(2)))
+  const rows=state.teams.map(team=>{
+    const row=entries.find(r=>r.id===team.remoteId)||entries.find(r=>sameTeam(team,r))
+    if(row) linked.add(row.id)
+    return {team,row,remoteId:row?.id,waiting:state.phases.length>0 && !assigned.has(team.id)}
+  })
+  for(const row of entries) {
+    if(!linked.has(row.id)) rows.push({team:row,row,remoteId:row.id,waiting:true})
+  }
+  return rows
+}
+
 function recordWinner(state,index,game,winner) {
   const phase=state.phases[index]
   if (winner==null) delete phase.winners[game]
@@ -814,6 +833,7 @@ function awards(n) {
 if (window.self !== window.top) document.body.classList.add("embedded")
 const $ = id => document.getElementById(id)
 const paths = {
+  list:'M8 6h13M8 12h13M8 18h13M3 6h1M3 12h1M3 18h1',
   plus:'M12 5v14M5 12h14',
   pen:'M4 16 16 4q2 -2 4 0t0 4L8 20l-5 1zM14 6l4 4',
   close:'M6 6l12 12M6 18 18 6',
@@ -1034,6 +1054,18 @@ function notice(message='') {
   $('notice').hidden=!message
   $('notice').textContent=message
 }
+function drawRoster(){
+  const board=$('drawRoster')
+  board.hidden=!state.phases.length
+  if(board.hidden) return
+  const rows=registrationRows(state,entries)
+  const waiting=rows.filter(item=>item.waiting)
+  const pending=waiting.length ? '<div class="awaiting"><strong>Inscritas, aguardando confronto</strong>'+
+    waiting.map(({team})=>'<div>'+esc(label(team))+'</div>').join('')+'</div>':''
+  const details=rows.map(({team,waiting},i)=>'<div class="record"><b>'+String(i+1).padStart(2,'0')+' · '+esc(label(team))+'</b>'+(waiting?'<small>Aguardando confronto</small>':'')+'</div>').join('')
+  board.innerHTML=pending+'<button class="neutral full" id="allTeams">'+icon('list')+'Ver duplas inscritas ('+rows.length+')</button>'
+  $('allTeams').onclick=()=>openPanel('Duplas inscritas ('+rows.length+')',details)
+}
 function renderOpeningAction(){
   const status=openingStatus(state,entries.length)
   const action=$('fitTeams')
@@ -1080,6 +1112,7 @@ async function checkOpening(){
   if($('previousStage')) $('previousStage').onclick=()=>{dialog.close();$('back').click()}
 }
 function render() {
+  drawRoster()
   renderOpeningAction()
   $('copies').hidden=!backups().length
   $('saved').textContent=$('warning').textContent || !committed ? '' : '✓ Salvo neste navegador'
@@ -1331,7 +1364,7 @@ function showResult(phase) {
   html+='<p>'+(qualified?'Toque em uma dupla para corrigir o resultado.':'Toque na vencedora. Para corrigir, toque na outra dupla.')+' '+note+'</p>'
   if (split || firstTwelve) {
     const reserve=firstReserve()
-    const info=split?'Escolha um jogo pendente para encaixar as duas duplas novas. Os outros jogos ficam como estão.':
+    const info=split?'Escolha um jogo pendente para encaixar as duas duplas novas.'+(reserve?' Repescagem reservada para '+label(reserve)+', se perder.':''):
       'Seis vencedoras vão às quartas. Quatro perdedoras disputam as duas vagas restantes.'+(reserve?' Primeira vaga reservada para '+label(reserve)+', se perder.':'')
     html+='<div class="bye"><strong>12 duplas</strong> · '+esc(info)+'</div>'
     text.push(info)
@@ -1560,6 +1593,10 @@ async function applyEntries(data) {
   accepting=data.open
   const result=reconcileRoster(state,entries,await retiredSlots(entries))
   if(result.changed && !save('Antes de sincronizar duplas')) return null
+  if(!result.changed && state.phases.length) {
+    drawRoster()
+    renderOpeningAction()
+  }
   if(result.duplicates.length){
     $('duplicates').hidden=false
     $('duplicateText').textContent='Já na lista, sem repetir: '+result.duplicates.map(d=>names(d)).join(', ')+'.'
@@ -1624,7 +1661,7 @@ function setupOnline(){
   $('payments').onclick=showPayments
   $('dismiss').onclick=()=>{$('duplicates').hidden=true}
   const poll=()=>{
-    const awaiting=state.phases.length===1 && openingStatus(state,entries.length)==='sync'
+    const awaiting=state.phases[0]?.rounds.flat().length===5 && entries.length<12
     if(active && !document.hidden && (!state.phases.length || awaiting) && !dialog.open && !syncing) sync()
   }
   setInterval(poll,12000)
@@ -1660,14 +1697,8 @@ async function refreshPayments(){
     paymentBusy=false
   }
 }
-function paymentRows(){
-  return state.teams.map(team=>{
-    const row=entries.find(t=>team.remoteId===t.id)||entries.find(t=>sameTeam(team,t))
-    return {team,row,remoteId:row?.id}
-  })
-}
 function renderPayments(){
-  const data=paymentRows()
+  const data=registrationRows(state,entries)
   const {paid,remaining}=paymentSummary(data,entries)
   $('ledger').innerHTML='<span>Recebido · '+paid+'<b>'+money(paid*playerFee)+'</b></span><span>Falta receber · '+remaining+'<b>'+money(remaining*playerFee)+'</b></span>'
   const pending=$('pending').checked
