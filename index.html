@@ -509,7 +509,18 @@ function advance(teams, phases, random = Math.random, excluded = [], exception =
   }
   if (ids.length === 1) return {error:"finished"}
   const active = teams.filter(team => ids.includes(team.id))
-  return drawStage(active,phases,random,excluded,exception)
+  const next=drawStage(active,phases,random,excluded,exception)
+  if(!next.error && active.length>2){
+    const conflicts=playerConflicts(active,next)
+    if(conflicts.length) next.conflicts=conflicts
+  }
+  return next
+}
+
+function playerConflicts(teams,phase) {
+  const byId=new Map(teams.map(t=>[t.id,t]))
+  return [...new Set(phase.rounds.flat().flatMap(([a,b])=>
+    phase.winners[a]==null ? commonPlayers(byId.get(a),byId.get(b)) : []))]
 }
 
 function drawStage(active, phases, random, excluded, exception, manual = []) {
@@ -1382,8 +1393,20 @@ function nextStage(exception=false) {
   const next=advance(state.teams,state.phases,Math.random,state.excluded,exception)
   if (next.error==='restricted' && !exception) return pauseDraw(nextStage)
   if (next.error) return notice('Confira os resultados antes de avançar.')
-  state.phases.push(next)
-  refreshStage()
+  const proceed=()=>{
+    state.phases.push(next)
+    refreshStage()
+  }
+  if(next.conflicts?.length){
+    const warning='Não há combinação sem jogador repetido. '+conflictNote(next)+
+      ' Combine na mesa quem vai jogar antes de confirmar. Cancelar mantém a fase atual.'
+    return confirmAction('Sorteio pausado',warning,'Confirmar fase',proceed)
+  }
+  proceed()
+}
+function conflictNote(phase){
+  return phase.rounds.flat().filter(([a,b])=>phase.winners[a]==null && commonPlayers(teamById(a),teamById(b)).length)
+    .map(([a,b])=>names(teamById(a))+' × '+names(teamById(b))+'.').join(' ')
 }
 function stageName(size,index) {
   if (size===2) return 'Final'
@@ -1565,7 +1588,9 @@ function showResult(phase) {
       openPanel('Sorteio mantido','<p>Não existe outra combinação para os jogos pendentes que respeite as regras.</p>')
       return
     }
-    confirmAction('Refazer sorteio?', 'Só os '+pending+' jogos pendentes desta fase mudam. As vitórias e a folga ficam mantidas. O sorteio anterior ficará nas cópias salvas.','Refazer',()=>{
+    const conflict=conflictNote(next)
+    const warning=conflict?' Jogador nos dois lados em '+conflict:''
+    confirmAction('Refazer sorteio?', 'Só os '+pending+' jogos pendentes desta fase mudam. As vitórias e a folga ficam mantidas. O sorteio anterior ficará nas cópias salvas.'+warning,'Refazer',()=>{
       state.phases[index]=next
       refreshStage('Antes de refazer o sorteio')
     })
