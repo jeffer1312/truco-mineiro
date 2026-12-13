@@ -337,6 +337,7 @@ button,.navlink{-webkit-tap-highlight-color:transparent;-webkit-user-select:none
 #login{padding:22px}
 #login p,.hint{color:var(--muted);font-size:15px;margin:10px 0 18px}
 #pin{font-size:21px;letter-spacing:.15em}
+#fitTeams{margin:0 0 16px;min-height:46px;font-size:16px}
 #tools{display:flex;gap:8px;align-items:center;justify-content:space-between;margin:0 0 12px}
 #tools a,#tools button{font-size:14px;font-weight:bold;color:var(--green);min-height:44px;display:inline-flex;align-items:center;gap:6px}
 #tools #payments{background:var(--green);color:#fff;padding:0 13px;border-radius:12px}
@@ -406,6 +407,7 @@ button,.navlink{-webkit-tap-highlight-color:transparent;-webkit-user-select:none
   <button id="logout">Sair</button>
  </nav>
  <div id="warning" role="status"></div>
+ <button id="fitTeams" hidden></button>
  <section id="registration">
   <div class="panel" id="online" hidden><strong id="onlineLabel">Inscrições online</strong><small id="syncNote" role="status">Consultando inscrições…</small><div class="flex"><button id="sync">Atualizar</button><button id="toggle">Encerrar</button></div><div id="duplicates" hidden><span id="duplicateText" role="alert"></span> <button id="dismiss">OK</button></div></div>
   <div class="heading"><h2>Duplas<span class="count" id="count"></span></h2><button class="outline" id="add"></button></div>
@@ -673,7 +675,16 @@ function editRepechage(teams,phase,slots,excluded,exception=false) {
   if(rounds.flat().some(([a,b])=>phase.winners[a]==null && groups.some(g=>g.includes(a) && g.includes(b)))) return {error:"restricted"}
   return reschedule(teams,{...phase,bye:phase.bye==null?null:slots[4]},rounds)
 }
-if (typeof module !== 'undefined') module.exports = {splitOpening,editRepechage,lastChance,repechage,reconcileRoster,paymentSummary,redraw,startDraw,loadRoster,draw,advance,podium,commonPlayers}
+function openingStatus(state,onlineCount) {
+  const games=state.phases[0]?.rounds.flat().length
+  if(state.teams.length!==12 && onlineCount!==12 && games!==5) return ''
+  if(!games) return 'missing'
+  if(games===6 && state.teams.length===12) return 'complete'
+  if(state.phases.length>1) return 'later'
+  if(games===5 && state.teams.length===12) return 'split'
+  return 'sync'
+}
+if (typeof module !== 'undefined') module.exports = {openingStatus,splitOpening,editRepechage,lastChance,repechage,reconcileRoster,paymentSummary,redraw,startDraw,loadRoster,draw,advance,podium,commonPlayers}
 
 function sameTeam(team,row) {
   const names=row.players.map(playerKey)
@@ -1023,7 +1034,53 @@ function notice(message='') {
   $('notice').hidden=!message
   $('notice').textContent=message
 }
+function renderOpeningAction(){
+  const status=openingStatus(state,entries.length)
+  const action=$('fitTeams')
+  action.hidden=!status
+  action.textContent=status==='complete'?'12 duplas encaixadas · Ver jogos':'Encaixar as 12 duplas'
+  action.className=status==='complete'?'neutral full':'primary'
+  action.onclick=checkOpening
+}
+async function checkOpening(){
+  const action=$('fitTeams')
+  let status=openingStatus(state,entries.length)
+  if(status==='sync' && owner){
+    if(syncing) return
+    action.disabled=true
+    try {
+      const data=await request('entries')
+      if(!active || dialog.open || !await applyEntries(data)) return
+      status=openingStatus(state,entries.length)
+    } catch(error) {
+      openPanel('Lista não atualizada','<p>'+esc(failure(error))+'</p>')
+      return
+    } finally {
+      action.disabled=false
+    }
+  }
+  if(status==='split') return chooseSplit()
+  if(status==='complete'){
+    const first=state.phases[0]
+    const games=first.rounds.flat().map(([a,b],i)=>({number:first.numbers?.[a]??i+1,a,b}))
+    const list=games.sort((a,b)=>a.number-b.number).map(({number,a,b})=>
+      '<div class="record"><b>Jogo '+number+'</b><br>'+esc(label(teamById(a)))+' × '+esc(label(teamById(b)))+'</div>').join('')
+    return openPanel('12 duplas encaixadas','<p>A primeira fase já tem seis jogos.</p>'+list)
+  }
+  const info={
+    missing:'Não há sorteio salvo neste navegador. Abra o painel no navegador em que você sorteou ou procure o sorteio em Cópias salvas. Se ainda não sorteou, use Sortear confrontos na lista de 12 duplas.',
+    later:'Você já avançou de fase. Para encaixar as duplas, é preciso voltar à primeira fase. Confira os jogos antes de voltar. Nenhum resultado foi alterado.',
+    sync:'A lista do celular não corresponde às 12 inscrições. Nenhum confronto foi alterado.'
+  }
+  const copies=backups().some(c=>c.data.phases?.length)
+  openPanel('Encaixar as 12 duplas','<p>'+esc(info[status]||info.sync)+'</p>'+
+    (copies?'<button class="neutral full" id="findDraw">Ver cópias salvas</button>':'')+
+    (status==='later'?'<button class="neutral full" id="previousStage">Voltar uma fase</button>':''))
+  if($('findDraw')) $('findDraw').onclick=showCopies
+  if($('previousStage')) $('previousStage').onclick=()=>{dialog.close();$('back').click()}
+}
 function render() {
+  renderOpeningAction()
   $('copies').hidden=!backups().length
   $('saved').textContent=$('warning').textContent || !committed ? '' : '✓ Salvo neste navegador'
   const {teams,phases}=state
@@ -1567,7 +1624,8 @@ function setupOnline(){
   $('payments').onclick=showPayments
   $('dismiss').onclick=()=>{$('duplicates').hidden=true}
   const poll=()=>{
-    if(active && !document.hidden && !state.phases.length && !dialog.open && !syncing) sync()
+    const awaiting=state.phases.length===1 && openingStatus(state,entries.length)==='sync'
+    if(active && !document.hidden && (!state.phases.length || awaiting) && !dialog.open && !syncing) sync()
   }
   setInterval(poll,12000)
   document.addEventListener('visibilitychange',poll)
