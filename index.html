@@ -621,21 +621,22 @@ function repechage(teams,first,excluded=[],exception=false,random=Math.random,se
   if (!qualifiers(first)) return {error:'pending'}
   const ids=losers(first)
   if(teams.length===12 && ids.length===6 && first.bye==null){
-    if(reserved!=null && !ids.includes(reserved)) return {error:'winner'}
-    if(reserved!=null && selected && !selected.includes(reserved)) return {error:'invalid'}
+    const required=Array.isArray(reserved)?reserved:reserved==null?[]:[reserved]
+    if(required.some(id=>!ids.includes(id))) return {error:'winner'}
+    if(selected && required.some(id=>!selected.includes(id))) return {error:'invalid'}
     if(selected && (selected.length!==4 || new Set(selected).size!==4 || selected.some(id=>!ids.includes(id)))) return {error:"invalid"}
     const options=[]
     const groups=stageGroups(teams,excluded,exception,[])
     for(let i=0;i<ids.length;i++) for(let j=i+1;j<ids.length;j++){
       const pool=ids.filter(id=>id!==ids[i]&&id!==ids[j])
-      if(reserved!=null && !pool.includes(reserved)) continue
+      if(required.some(id=>!pool.includes(id))) continue
       if(selected && selected.some(id=>!pool.includes(id))) continue
       const next=draw(teams.filter(t=>pool.includes(t.id)),groups,random,exception)
       if(!next.error) options.push({...next,bye:null,winners:{},repechage:true})
     }
     if(!options.length) return {error:'restricted'}
     const next=options[Math.floor(random()*options.length)]
-    if(reserved!=null) leadGame(teams,next,reserved)
+    if(required.length) leadGame(teams,next,required[0])
     return next
   }
   if (![10,11].includes(teams.length) || ids.length!==5 || first.bye!=null) return {error:'invalid'}
@@ -689,7 +690,7 @@ function openingStatus(state,onlineCount) {
   if(games===5 && state.teams.length===12) return 'split'
   return 'sync'
 }
-if (typeof module !== 'undefined') module.exports = {registrationRows,openingStatus,splitOpening,editRepechage,lastChance,repechage,reconcileRoster,paymentSummary,redraw,startDraw,loadRoster,draw,advance,podium,commonPlayers}
+if (typeof module !== 'undefined') module.exports = {pairOpening,registrationRows,openingStatus,splitOpening,editRepechage,lastChance,repechage,reconcileRoster,paymentSummary,redraw,startDraw,loadRoster,draw,advance,podium,commonPlayers}
 
 function sameTeam(team,row) {
   const names=row.players.map(playerKey)
@@ -801,6 +802,36 @@ function registrationRows(state,entries) {
     if(!linked.has(row.id)) rows.push({team:row,row,remoteId:row.id,waiting:true})
   }
   return rows
+}
+
+function pairOpening(state,a,b,reserved=[]) {
+  if(state.phases.length!==1 || a===b) return {error:"locked"}
+  const first=state.phases[0]
+  const games=first.rounds.flat()
+  const left=games.find(g=>g.includes(a))
+  const right=games.find(g=>g.includes(b))
+  if(left && left===right) return {error:"already"}
+  if(!left || [left,right].some(g=>g && (first.winners[g[0]]!=null || g.some(id=>reserved.includes(id))))) return {error:"locked"}
+  const waiting=state.teams.filter(t=>!games.flat().includes(t.id)).map(t=>t.id)
+  if(!right && (games.length!==5 || waiting.length!==2 || !waiting.includes(b))) return {error:'locked'}
+  const other=left.find(id=>id!==a)
+  const pairs=[[a,b],[other,(right||waiting).find(id=>id!==b)]]
+  const limits=stageGroups(state.teams,state.excluded,false,state.groups.map(g=>g.ids))
+  if(pairs.some(([x,y])=>limits.some(group=>group.includes(x)&&group.includes(y)))) return {error:'restricted'}
+  const numbers={}
+  const batches=first.rounds.map(round=>round.map(game=>{
+    const next=game===left?pairs[0]:game===right?pairs[1]:game
+    numbers[next[0]]=first.numbers?.[game[0]]??games.indexOf(game)+1
+    return next
+  }))
+  if(!right){
+    numbers[other]=6
+    batches.push([pairs[1]])
+  }
+  const fixed=Object.fromEntries(games.filter(g=>g!==left && g!==right).map(([id])=>[id,id]))
+  const rounds=schedule(state.teams,batches,fixed)
+  for(const round of rounds) round.sort(([x],[y])=>numbers[x]-numbers[y])
+  return {...first,rounds,numbers}
 }
 
 function recordWinner(state,index,game,winner) {
@@ -1159,16 +1190,45 @@ function refreshStage(reason) {
   $('results').focus({preventScroll:true})
   window.scrollTo(0,0)
 }
-function firstReserve(){
-  const seed=entries.find(row=>row.seed===2)
-  return seed && state.teams.find(team=>team.remoteId===seed.id || sameTeam(team,seed))
+function registeredTeam(row){
+  return row && state.teams.find(team=>team.remoteId===row.id || sameTeam(team,row))
+}
+function reserveTeams(){
+  return [2,1].map(seed=>registeredTeam(entries.find(row=>row.seed===seed))).filter(Boolean)
+}
+function requestedOpening(){
+  const url=new URL(location.href)
+  const request=url.searchParams.get('confronto')
+  if(!request || !/^\d+-\d+$/.test(request)) return
+  const [left,right]=request.split('-').map(id=>registeredTeam(entries.find(row=>row.id===Number(id))))
+  const fail=message=>openPanel('Confronto mantido','<p>'+esc(message)+'</p>')
+  if(!state.phases.length) return fail('O sorteio não está neste navegador. Abra o link no mesmo navegador em que fez o sorteio. Nenhum jogo foi alterado.')
+  if(!left || !right) return fail('Uma das duplas não está na lista deste aparelho. Confira as inscrições antes de trocar.')
+  const result=pairOpening(state,left.id,right.id,reserveTeams().map(t=>t.id))
+  const title=label(left)+' × '+label(right)
+  if(result.error==='already') return openPanel('Jogo confirmado','<p>'+esc(title)+' já está na primeira fase.</p>')
+  if(result.error==='restricted') return fail('A troca criaria um confronto bloqueado. Os jogos continuam como estavam.')
+  if(result.error) return fail('A troca precisa de jogos pendentes da primeira fase. Não alterei vitórias nem os jogos das duplas reservadas.')
+  const original=state.phases[0].rounds.flat()
+  const changes=result.rounds.flat().filter(([a,b])=>!original.some(g=>g.includes(a)&&g.includes(b)))
+  const list=changes.map(([a,b])=>'<div class="record"><b>Jogo '+result.numbers[a]+'</b><br>'+esc(label(teamById(a)))+' × '+esc(label(teamById(b)))+'</div>').join('')
+  openPanel('Trocar adversários',list+'<p>Os outros jogos e resultados ficam mantidos. A chave anterior ficará nas cópias salvas.</p><div class="actions"><button class="neutral" id="keepDraw">Cancelar</button><button class="primary" id="swapOpening">Confirmar troca</button></div>')
+  $('keepDraw').onclick=()=>dialog.close()
+  $('swapOpening').onclick=()=>{
+    dialog.close()
+    state.phases[0]=result
+    if(!save('Antes de trocar adversários')) return
+    url.searchParams.delete('confronto')
+    window.history.replaceState(null,'',url)
+    document.querySelector('[data-team="'+left.id+'"]')?.scrollIntoView({block:'center'})
+  }
 }
 function chooseSplit(){
   const first=state.phases[0]
-  const reserved=firstReserve()?.id
+  const reserved=reserveTeams().map(t=>t.id)
   const choices=[]
   first.rounds.flat().forEach(([a,b],index)=>{
-    if (first.winners[a]!=null || a===reserved || b===reserved) return
+    if (first.winners[a]!=null || reserved.includes(a) || reserved.includes(b)) return
     const next=splitOpening(state,a)
     if(next.error) return
     const games=next.rounds.flat()
@@ -1184,20 +1244,22 @@ function chooseSplit(){
     refreshStage('Antes de encaixar 12 duplas')
   })
 }
-function chooseFour(reserved=firstReserve()?.id??null){
+function chooseFour(reserved=reserveTeams().map(t=>t.id)){
   const ids=losers(state.phases[0])
-  if(reserved!=null && !ids.includes(reserved)){
-    return confirmAction('Confira o resultado',label(teamById(reserved))+' está como vencedora e já vai às quartas. Cancele para corrigir ou prossiga com as seis perdedoras.','Manter vitória',()=>chooseFour(null))
+  const winners=reserved.filter(id=>!ids.includes(id))
+  if(winners.length){
+    const names=winners.map(id=>label(teamById(id))).join(' • ')
+    return confirmAction('Confira o resultado',names+' consta nas quartas por vitória. Confira o resultado ou prossiga apenas com as perdedoras.','Manter vitória',()=>chooseFour(reserved.filter(id=>ids.includes(id))))
   }
-  const lead=reserved==null?'':esc(label(teamById(reserved)))+' já tem a primeira vaga. '
+  const lead=reserved.length?'Vagas reservadas para '+reserved.map(id=>esc(label(teamById(id)))).join(' e ')+'. ':''
   openPanel('Repescagem',`<p>${lead}Sorteie as demais vagas ou marque quatro duplas no total. Duas ficam de fora.</p>
-    <button class="primary" id="autoFour">${icon('shuffle')}Sortear ${reserved==null?'4':'outras 3'} duplas</button>
-    <h3>Escolher na lista</h3><div id="losers">${ids.map(id=>check(id,label(teamById(id)),id===reserved)).join('')}</div>
+    <button class="primary" id="autoFour">${icon('shuffle')}Sortear ${reserved.length?'outras '+(4-reserved.length):'4'} duplas</button>
+    <h3>Escolher na lista</h3><div id="losers">${ids.map(id=>check(id,label(teamById(id)),reserved.includes(id))).join('')}</div>
     <button class="outline full" id="drawFour" disabled>Confirmar 4 duplas</button>`)
   const boxes=Array.from($('losers').querySelectorAll('input'))
   function update(){
     const chosen=selection()
-    boxes.forEach(box=>box.disabled=Number(box.value)===reserved || (!box.checked && chosen.length>=4))
+    boxes.forEach(box=>box.disabled=reserved.includes(Number(box.value)) || (!box.checked && chosen.length>=4))
     $('drawFour').disabled=chosen.length!==4
     $('drawFour').textContent='Confirmar seleção ('+chosen.length+'/4)'
   }
@@ -1363,9 +1425,9 @@ function showResult(phase) {
   html+='<div class="heading"><h2>'+title+'</h2><button class="neutral" id="copy">'+icon('copy')+'Copiar</button></div>'
   html+='<p>'+(qualified?'Toque em uma dupla para corrigir o resultado.':'Toque na vencedora. Para corrigir, toque na outra dupla.')+' '+note+'</p>'
   if (split || firstTwelve) {
-    const reserve=firstReserve()
-    const info=split?'Escolha um jogo pendente para encaixar as duas duplas novas.'+(reserve?' Repescagem reservada para '+label(reserve)+', se perder.':''):
-      'Seis vencedoras vão às quartas. Quatro perdedoras disputam as duas vagas restantes.'+(reserve?' Primeira vaga reservada para '+label(reserve)+', se perder.':'')
+    const reserve=reserveTeams().map(t=>label(t)).join(' e ')
+    const info=split?'Escolha um jogo pendente para encaixar as duas duplas novas.'+(reserve?' Repescagem reservada para '+reserve+', se perderem.':''):
+      'Seis vencedoras vão às quartas. Quatro perdedoras disputam as duas vagas restantes.'+(reserve?' Vagas reservadas para '+reserve+', se perderem.':'')
     html+='<div class="bye"><strong>12 duplas</strong> · '+esc(info)+'</div>'
     text.push(info)
   }
@@ -1639,6 +1701,7 @@ async function enter(code) {
     await applyEntries(data)
     showWorkspace()
     onlinePanel()
+    requestedOpening()
   }catch(error){
     gate(failure(error))
   }finally{
