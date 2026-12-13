@@ -590,6 +590,7 @@ function reschedule(teams,phase,batches=phase.rounds) {
 }
 
 function redraw(state,random=Math.random) {
+  if(state.phases.at(-1).fixedGame) return {error:"unchanged"}
   const {teams,phases,excluded}=state
   const phase=phases.at(-1)
   const games=phase.rounds.flat()
@@ -621,11 +622,19 @@ function losers(phase) {
   return phase.rounds.flat().map(([a,b])=>phase.winners[a]===a?b:a)
 }
 
+function confirmedPlayoff(first){
+  const match=first.playoff
+  if(!match || !Array.isArray(match.pair) || new Set(match.pair).size!==2 || match.pair.length!==2) return null
+  const lost=first.rounds.flat().filter(([a,b])=>[a,b].includes(first.winners[a])).map(([a,b])=>first.winners[a]===a?b:a)
+  return match.pair.every(id=>lost.includes(id)) ? match : null
+}
+
 function repechage(teams,first,excluded=[],exception=false,random=Math.random,selected=null,reserved=null) {
   if (!qualifiers(first)) return {error:'pending'}
   const ids=losers(first)
   if(teams.length===12 && ids.length===6 && first.bye==null){
-    const required=Array.isArray(reserved)?reserved:reserved==null?[]:[reserved]
+    const fixed=confirmedPlayoff(first)
+    const required=fixed?.pair ?? (Array.isArray(reserved)?reserved:reserved==null?[]:[reserved])
     if(required.some(id=>!ids.includes(id))) return {error:'winner'}
     if(selected && required.some(id=>!selected.includes(id))) return {error:'invalid'}
     if(selected && (selected.length!==4 || new Set(selected).size!==4 || selected.some(id=>!ids.includes(id)))) return {error:"invalid"}
@@ -635,12 +644,22 @@ function repechage(teams,first,excluded=[],exception=false,random=Math.random,se
       const pool=ids.filter(id=>id!==ids[i]&&id!==ids[j])
       if(required.some(id=>!pool.includes(id))) continue
       if(selected && selected.some(id=>!pool.includes(id))) continue
+      if(fixed){
+        const other=pool.filter(id=>!required.includes(id))
+        const next=draw(teams.filter(t=>other.includes(t.id)),groups,random,exception)
+        if(!next.error){
+          const winners=fixed.winner==null?{}:{[required[0]]:fixed.winner}
+          const rounds=schedule(teams,[[required,next.rounds[0][0]]],winners)
+          options.push({repechage:true,fixedGame:true,rounds,winners,bye:null})
+        }
+        continue
+      }
       const next=draw(teams.filter(t=>pool.includes(t.id)),groups,random,exception)
       if(!next.error) options.push({...next,bye:null,winners:{},repechage:true})
     }
     if(!options.length) return {error:'restricted'}
     const next=options[Math.floor(random()*options.length)]
-    if(required.length) leadGame(teams,next,required[0])
+    if(required.length && !fixed) leadGame(teams,next,required[0])
     return next
   }
   if (![10,11].includes(teams.length) || ids.length!==5 || first.bye!=null) return {error:'invalid'}
@@ -673,6 +692,7 @@ function lastChance(teams,stage,excluded=[],exception=false,random=Math.random,c
   return {rounds:[[[waiting.id,opponent.id]]],winners:{},lastChance:true}
 }
 function editRepechage(teams,phase,slots,excluded,exception=false) {
+  if(phase.fixedGame) return {error:"invalid"}
   const games=phase.rounds.flat()
   const eligible=games.flat()
   if(phase.bye!=null) eligible.push(phase.bye)
@@ -840,6 +860,9 @@ function pairOpening(state,a,b,reserved=[]) {
 
 function recordWinner(state,index,game,winner) {
   const phase=state.phases[index]
+  const fixed=state.phases[0].playoff
+  if(fixed && phase.fixedGame && game===fixed.pair[0]) fixed.winner=winner
+  if(fixed && index===0 && phase.rounds.flat().some(([a,b])=>a===game && fixed.pair.some(id=>id===a||id===b))) delete phase.playoff
   if (winner==null) delete phase.winners[game]
   else phase.winners[game]=winner
   state.phases.length=index+1
@@ -1248,15 +1271,16 @@ function chooseSplit(){
     refreshStage('Antes de encaixar 12 duplas')
   })
 }
-function chooseFour(reserved=reserveTeams().map(t=>t.id)){
+function chooseFour(reserved=confirmedPlayoff(state.phases[0])?.pair ?? reserveTeams().map(t=>t.id)){
   const ids=losers(state.phases[0])
   const winners=reserved.filter(id=>!ids.includes(id))
   if(winners.length){
     const names=winners.map(id=>label(teamById(id))).join(' • ')
     return confirmAction('Confira o resultado',names+' consta nas quartas por vitória. Confira o resultado ou prossiga apenas com as perdedoras.','Manter vitória',()=>chooseFour(reserved.filter(id=>ids.includes(id))))
   }
-  const lead=reserved.length?'Vagas reservadas para '+reserved.map(id=>esc(label(teamById(id)))).join(' e ')+'. ':''
-  openPanel('Repescagem',`<p>${lead}Sorteie as demais vagas ou marque quatro duplas no total. Duas ficam de fora.</p>
+  const fixed=confirmedPlayoff(state.phases[0])
+  const lead=fixed?'Jogo 7 · '+fixed.pair.map(id=>esc(label(teamById(id)))).join(' × ')+'. ':reserved.length?'Vagas reservadas para '+reserved.map(id=>esc(label(teamById(id)))).join(' e ')+'. ':''
+  openPanel('Repescagem',`<p>${lead}${fixed?'Sorteie ou escolha mais duas duplas para o jogo 8.':'Sorteie as demais vagas ou marque quatro duplas no total. Duas ficam de fora.'}</p>
     <button class="primary" id="autoFour">${icon('shuffle')}Sortear ${reserved.length?'outras '+(4-reserved.length):'4'} duplas</button>
     <h3>Escolher na lista</h3><div id="losers">${ids.map(id=>check(id,label(teamById(id)),reserved.includes(id))).join('')}</div>
     <button class="outline full" id="drawFour" disabled>Confirmar 4 duplas</button>`)
@@ -1399,17 +1423,39 @@ function chooseWinner(phase,first,id) {
   const index=state.phases.indexOf(phase)
   const previous=phase.winners[first]
   const past=index<state.phases.length-1
+  const affectsPlayoff=index===0 && phase.playoff && phase.rounds.flat().some(([a,b])=>a===first && phase.playoff.pair.some(t=>t===a||t===b))
   const update=()=>{
     recordWinner(state,index,first,previous===id?null:id)
     if (!save(previous==null ? null : 'Antes de corrigir resultado')) return
     if (past || podium(phase)) window.scrollTo(0,0)
     else document.querySelector('[data-team="'+id+'"]').focus({preventScroll:true})
   }
+  if(affectsPlayoff) return confirmAction('Alterar resultado da primeira fase?', 'Esta correção desfaz o jogo 7 e as fases seguintes. Uma cópia ficará salva.', 'Alterar',update)
   if (previous==null) return update()
   if (previous===id) return confirmAction('Desmarcar vitória?',label(teamById(id))+' voltará a jogar esta partida. O resultado atual ficará nas cópias salvas.','Desmarcar',update)
   const affected=state.phases.slice(index+1).map((p,i)=>titleFor(p,index+i+1))
   const warning=past?' Será preciso refazer as fases seguintes ('+affected.join(', ')+').':''
   confirmAction('Corrigir resultado?',label(teamById(id))+' passa a ser a dupla vencedora.'+warning+' O campeonato atual ficará nas cópias salvas.','Corrigir',update)
+}
+function playoffCard(match,text){
+  const side=id=>{
+    const won=match.winner===id
+    return `<button class="side" data-playoff="${id}" aria-pressed="${won}"><span>${teamHtml(teamById(id))}</span>${won?'<b>✓ Vitória</b>':''}</button>`
+  }
+  const [a,b]=match.pair
+  text.push('', 'Repescagem · Jogo 7',label(teamById(a))+' × '+label(teamById(b)))
+  if(match.winner!=null) text.push('✓ '+label(teamById(match.winner)))
+  return `<div class="panel matches"><div class="game"><small>Repescagem · Jogo 7</small>${side(a)}<i>×</i>${side(b)}</div>
+    <p class="help" style="padding:0 12px 12px">Toque na vencedora do jogo 7. Faltam duas duplas para o jogo 8.</p></div>`
+}
+function markPlayoff(match,id){
+  const previous=match.winner
+  const apply=()=>{
+    match.winner=previous===id?null:id
+    save('Antes do resultado do jogo 7')
+  }
+  if(previous==null) apply()
+  else confirmAction(previous===id?'Desmarcar vitória?':'Corrigir jogo 7?',label(teamById(id)),previous===id?'Desmarcar':'Corrigir',apply)
 }
 function showResult(phase) {
   const {rounds,winners,bye}=phase
@@ -1418,6 +1464,7 @@ function showResult(phase) {
   const twelve=state.teams.length===12
   const split=twelve && index===0 && rounds.flat().length===5
   const firstTwelve=twelve && index===0 && rounds.flat().length===6
+  const playoff=firstTwelve && confirmedPlayoff(phase)
   const firstTen=index===0 && [10,11].includes(state.teams.length) && rounds.flat().length===5
   const qualified=qualifiers(phase)
   const result=podium(phase)
@@ -1428,7 +1475,8 @@ function showResult(phase) {
   let html=result?podiumHtml(result,text):''
   html+='<div class="heading"><h2>'+title+'</h2><button class="neutral" id="copy">'+icon('copy')+'Copiar</button></div>'
   html+='<p>'+(qualified?'Toque em uma dupla para corrigir o resultado.':'Toque na vencedora. Para corrigir, toque na outra dupla.')+' '+note+'</p>'
-  if (split || firstTwelve) {
+  if(playoff) html+=playoffCard(playoff,text)
+  else if (split || firstTwelve) {
     const reserve=reserveTeams().map(t=>label(t)).join(' e ')
     const info=split?'Escolha um jogo pendente para encaixar as duas duplas novas.'+(reserve?' Repescagem reservada para '+reserve+', se perderem.':''):
       'Seis vencedoras vão às quartas. Quatro perdedoras disputam as duas vagas restantes.'+(reserve?' Vagas reservadas para '+reserve+', se perderem.':'')
@@ -1456,7 +1504,7 @@ function showResult(phase) {
     text.push('Folga · '+label(teamById(bye))+' passa direto')
     html+='<div class="bye"><strong>Folga</strong> · '+esc(label(teamById(bye)))+' passa direto pra próxima fase.</div>'
   }
-  if((phase.repechage && (!qualified || bye!=null)) || (phase.lastChance && !done)) {
+  if((phase.repechage && !phase.fixedGame && (!qualified || bye!=null)) || (phase.lastChance && !done)) {
     const action=phase.lastChance?'Trocar adversária do jogo 8':qualified?'Escolher adversária do jogo 8':'Editar repescagem'
     html+='<button id="changePairs" class="neutral full">'+icon('pen')+action+'</button>'
   }
@@ -1494,7 +1542,11 @@ function showResult(phase) {
   if (index) html+='<h3>Fases anteriores</h3>'+phaseHistory()+'<button class="minor" id="back">Voltar uma fase</button>'
   html+='<button class="minor" id="restart">Novo campeonato</button>'
   $('results').innerHTML=html
-  $('results').querySelectorAll('.side').forEach(button=>{
+  $('results').querySelectorAll('[data-playoff]').forEach(button=>{
+    button.onclick=()=>markPlayoff(playoff,Number(button.dataset.playoff))
+  })
+  if(phase.fixedGame) $('again').hidden=true
+  $('results').querySelectorAll('.side[data-team]').forEach(button=>{
     button.onclick=()=>chooseWinner(phase,Number(button.dataset.game),Number(button.dataset.team))
   })
   $('results').querySelectorAll('[data-correction]').forEach(button=>{
@@ -1539,7 +1591,7 @@ function showResult(phase) {
     go.innerHTML=icon('shuffle')+'Encaixar as 12 duplas'
     go.onclick=chooseSplit
   } else if (qualified && firstTwelve) {
-    go.innerHTML=icon('shuffle')+'Definir repescagem'
+    go.innerHTML=icon('shuffle')+(playoff?'Definir jogo 8':'Definir repescagem')
     go.onclick=()=>chooseFour()
   } else if (qualified && firstTen) {
     go.innerHTML=icon('shuffle')+'Sortear repescagem'
