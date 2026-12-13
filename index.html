@@ -503,6 +503,13 @@ function advance(teams, phases, random = Math.random, excluded = [], exception =
   const ids = qualifiers(phases.at(-1))
   if (!ids) return {error:'pending'}
   if (phases.at(-1).repechage) ids.push(...qualifiers(phases[0]))
+  if(phases.at(-1).repechage && phases[0].quarters){
+    const pairs=quarterGames(phases[0],phases.at(-1))
+    if(new Set(pairs.flat()).size!==8 || !pairs.flat().every(id=>ids.includes(id))) return {error:'invalid'}
+    const winners={...phases[0].quarters.winners}
+    const numbers=Object.fromEntries(pairs.map(([a],i)=>[a,i+1]))
+    return {planned:true,rounds:schedule(teams,[pairs],{}),numbers,winners,bye:null}
+  }
   if (phases.at(-1).lastChance) {
     const previous=phases.at(-2)
     ids.push(...qualifiers(phases[0]),...qualifiers(previous).filter(id=>id!==previous.bye))
@@ -725,7 +732,7 @@ function openingStatus(state,onlineCount) {
   if(games===5 && state.teams.length===12) return 'split'
   return 'sync'
 }
-if (typeof module !== 'undefined') module.exports = {pairOpening,registrationRows,openingStatus,splitOpening,editRepechage,lastChance,repechage,reconcileRoster,paymentSummary,redraw,startDraw,loadRoster,draw,advance,podium,commonPlayers}
+if (typeof module !== 'undefined') module.exports = {quarterGames,pairOpening,registrationRows,openingStatus,splitOpening,editRepechage,lastChance,repechage,reconcileRoster,paymentSummary,redraw,startDraw,loadRoster,draw,advance,podium,commonPlayers}
 
 function sameTeam(team,row) {
   const names=row.players.map(playerKey)
@@ -868,17 +875,33 @@ function pairOpening(state,a,b,reserved=[]) {
   for(const round of rounds) round.sort(([x],[y])=>numbers[x]-numbers[y])
   return {...first,rounds,numbers}
 }
+function quarterGames(first,playoff) {
+  const [seven]=first.playoff.pair
+  const eight=playoff?.rounds.flat().find(pair=>!pair.includes(seven))
+  const winners=[playoff ? playoff.winners[seven] : first.playoff.winner,eight && playoff.winners[eight[0]]]
+  return first.quarters.pairs.map(([a,b],i)=>[a,b??winners[i-2]??null])
+}
 
 function recordWinner(state,index,game,winner) {
   const phase=state.phases[index]
   const fixed=state.phases[0].playoff
+  const plan=state.phases[0].quarters
+  if(plan && phase.planned){
+    if(winner==null) delete plan.winners[game]
+    else plan.winners[game]=winner
+  }
+  if(plan && phase.repechage && phase.winners[game]!=null){
+    const position=game===fixed.pair[0]?2:3
+    delete plan.winners[plan.pairs[position][0]]
+  }
+  if(plan && index===0) delete state.phases[0].quarters
   if(fixed && phase.fixedGame && game===fixed.pair[0]) fixed.winner=winner
   if(fixed && index===0 && phase.rounds.flat().some(([a,b])=>a===game && fixed.pair.some(id=>id===a||id===b))) delete phase.playoff
   if (winner==null) delete phase.winners[game]
   else phase.winners[game]=winner
   state.phases.length=index+1
 }
-if (typeof module !== 'undefined') module.exports={commitState,recordWinner,awards}
+if (typeof module !== 'undefined') module.exports={scoreQuarter,commitState,recordWinner,awards}
 
 function commitState(storage,key,previous,state,reason,when) {
   const {backups=[],...data}=JSON.parse(previous || '{}')
@@ -897,6 +920,11 @@ function awards(n) {
   const reimbursement=Math.min(total,expenses)
   const balance=total-reimbursement
   return {total,reimbursement,balance,first:balance*5/8,second:balance*3/8}
+}
+function scoreQuarter(first,key,winner){
+  const scores=first.quarters.winners
+  if(scores[key]===winner) delete scores[key]
+  else scores[key]=winner
 }
 
 if (window.self !== window.top) document.body.classList.add("embedded")
@@ -1453,7 +1481,9 @@ function chooseWinner(phase,first,id) {
     if (past || podium(phase)) window.scrollTo(0,0)
     else document.querySelector('[data-team="'+id+'"]').focus({preventScroll:true})
   }
+  if(index===0 && phase.quarters) return confirmAction('Alterar a primeira fase?','Isso desfaz a chave e os resultados das quartas. Uma cópia ficará salva.','Alterar',update)
   if(affectsPlayoff) return confirmAction('Alterar resultado da primeira fase?', 'Esta correção desfaz o jogo 7 e as fases seguintes. Uma cópia ficará salva.', 'Alterar',update)
+  if(phase.repechage && previous!=null && state.phases[0].quarters) return confirmAction('Corrigir repescagem?','O jogo correspondente das quartas será reaberto e as fases seguintes serão refeitas. Uma cópia ficará salva.','Corrigir',update)
   if (previous==null) return update()
   if (previous===id) return confirmAction('Desmarcar vitória?',label(teamById(id))+' voltará a jogar esta partida. O resultado atual ficará nas cópias salvas.','Desmarcar',update)
   const affected=state.phases.slice(index+1).map((p,i)=>titleFor(p,index+i+1))
@@ -1474,16 +1504,52 @@ function playoffCard(match,text){
 function markPlayoff(match,id){
   const previous=match.winner
   const apply=()=>{
+    const plan=state.phases[0].quarters
+    if(plan && previous!=null) delete plan.winners[plan.pairs[2][0]]
     match.winner=previous===id?null:id
     save('Antes do resultado do jogo 7')
   }
   if(previous==null) apply()
   else confirmAction(previous===id?'Desmarcar vitória?':'Corrigir jogo 7?',label(teamById(id)),previous===id?'Desmarcar':'Corrigir',apply)
 }
+function quarterPreview(first,phase,text){
+  const pairs=quarterGames(first,phase.repechage?phase:null)
+  const {winners}=first.quarters
+  const passed=Object.values(winners).map(id=>label(teamById(id)))
+  text.push('', 'Quartas de final')
+  let html='<h2 style="margin-top:18px">Quartas de final</h2>'
+  if(passed.length) html+='<div class="bye"><strong>Na semifinal</strong><br>'+passed.map(esc).join('<br>')+'</div>'
+  html+='<p style="margin-top:10px">Toque na vencedora. Jogos com o mesmo jogador devem acontecer em horários diferentes.</p><div class="panel matches">'
+  pairs.forEach(([a,b],i)=>{
+    const waiting='Vencedores do jogo '+(i+5)
+    const side=id=>{
+      if(id==null) return '<span class="side">'+waiting+'</span>'
+      const won=winners[a]===id
+      return `<button class="side" data-quarter="${a}" data-pick="${id}" aria-pressed="${won}" ${b==null?'disabled':''}><span>${teamHtml(teamById(id))}</span>${won?'<b>✓ Vitória</b>':''}</button>`
+    }
+    html+='<div class="game"><small>Quartas · '+(i+1)+'</small>'+side(a)+'<i>×</i>'+side(b)+'</div>'
+    text.push((i+1)+'. '+label(teamById(a))+' × '+(b==null?waiting:label(teamById(b))))
+    if(winners[a]!=null) text.push('✓ '+label(teamById(winners[a])))
+  })
+  return html+'</div><h3>'+esc(titleFor(phase,state.phases.indexOf(phase)))+'</h3>'
+}
+function chooseQuarter(key,id){
+  const first=state.phases[0]
+  const previous=first.quarters.winners[key]
+  const apply=()=>{
+    scoreQuarter(first,key,id)
+    save('Antes do resultado das quartas')
+  }
+  if(previous==null) return apply()
+  confirmAction(previous===id?'Desmarcar vitória?':'Corrigir quartas?',label(teamById(id)),previous===id?'Desmarcar':'Corrigir',apply)
+}
+function firstTitle(phase,index){
+  return index===0 && phase.quarters ? 'Jogos em andamento' : titleFor(phase,index)
+}
 function showResult(phase) {
   const {rounds,winners,bye}=phase
   const index=state.phases.length-1
-  const title=titleFor(phase,index)
+  const title=firstTitle(phase,index)
   const twelve=state.teams.length===12
   const split=twelve && index===0 && rounds.flat().length===5
   const firstTwelve=twelve && index===0 && rounds.flat().length===6
@@ -1531,6 +1597,8 @@ function showResult(phase) {
     const action=phase.lastChance?'Trocar adversária do jogo 8':qualified?'Escolher adversária do jogo 8':'Editar repescagem'
     html+='<button id="changePairs" class="neutral full">'+icon('pen')+action+'</button>'
   }
+  const early=state.phases[0].quarters && (index===0 || phase.repechage)
+  if(early) html+=quarterPreview(state.phases[0],phase,text)
   let position=0
   rounds.forEach((batch,i)=>{
     if (rounds.length>1) {
@@ -1561,14 +1629,17 @@ function showResult(phase) {
   const pending=total-done
   html+='<div class="bar"><button class="neutral" id="edit">'+icon('pen')+'Editar duplas</button>'+
     '<button class="neutral" id="again" '+(pending<2?'disabled':'')+'>'+icon('shuffle')+'Refazer sorteio</button></div>'
-  if (pending && !phase.repechage && !phase.lastChance) html+='<p class="help">'+(pending<2?'Só resta um jogo. Não há como trocar os adversários.':'O sorteio muda apenas os jogos sem resultado.')+'</p>'
+  if (pending && !phase.planned && !phase.repechage && !phase.lastChance) html+='<p class="help">'+(pending<2?'Só resta um jogo. Não há como trocar os adversários.':'O sorteio muda apenas os jogos sem resultado.')+'</p>'
   if (index) html+='<h3>Fases anteriores</h3>'+phaseHistory()+'<button class="minor" id="back">Voltar uma fase</button>'
   html+='<button class="minor" id="restart">Novo campeonato</button>'
   $('results').innerHTML=html
   $('results').querySelectorAll('[data-playoff]').forEach(button=>{
     button.onclick=()=>markPlayoff(playoff,Number(button.dataset.playoff))
   })
-  if(phase.fixedGame) $('again').hidden=true
+  $('results').querySelectorAll('[data-quarter]').forEach(button=>{
+    button.onclick=()=>chooseQuarter(Number(button.dataset.quarter),Number(button.dataset.pick))
+  })
+  if(phase.fixedGame || phase.planned) $('again').hidden=true
   $('results').querySelectorAll('.side[data-team]').forEach(button=>{
     button.onclick=()=>chooseWinner(phase,Number(button.dataset.game),Number(button.dataset.team))
   })
@@ -1625,7 +1696,7 @@ function showResult(phase) {
     go.innerHTML=icon('shuffle')+'Sortear jogo 8'
     go.onclick=()=>playLastSpot(phase)
   } else if (qualified && (phase.lastChance || phase.repechage)) {
-    go.innerHTML=icon('shuffle')+'Sortear quartas de final'
+    go.innerHTML=early?'Abrir quartas de final':icon('shuffle')+'Sortear quartas de final'
     go.onclick=()=>nextStage()
   } else if (qualified) {
     go.innerHTML=icon('shuffle')+(qualified.length===2?'Abrir final':'Sortear próxima fase')
